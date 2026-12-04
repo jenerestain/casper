@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+# crates/* picks up crates/rules (owned by the rules-engine session) as soon as it exists.
+members = ["crates/*", "apps/api"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+publish = false

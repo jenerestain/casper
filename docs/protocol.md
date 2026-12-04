@@ -1,0 +1,208 @@
+# Casper API & WebSocket protocol (v1)
+
+Authoritative contract between `apps/api` and the web client. Server code: `apps/api/src`.
+All JSON is UTF-8. Timestamps are RFC 3339 UTC. Ids are UUID strings unless stated.
+
+## 1. Transport, origin, authentication
+
+| Concern | Rule |
+|---|---|
+| Origin | Everything is same-origin behind nginx: app `/`, API `/api`, Kratos `/.ory/`. |
+| API key | Every `/api/*` request except `GET /api/health` needs the shared key: header `X-Api-Key: <key>`. WebSocket only (browsers can't set headers on `new WebSocket`): `?api_key=<key>` is also accepted on `/api/ws`. Missing/wrong → `401 invalid_api_key`. |
+| Getting the key in the browser | nginx serves `/casper-config.js` (generated at container start from `CASPER_API_KEY`, never in the bundle): `window.__CASPER__ = { apiBase:'/api', wsPath:'/api/ws', kratosBase:'/.ory', apiKey:'…' }`. Load it with `<script src="/casper-config.js">` before the app. The key is therefore not a user secret (see architecture.md); the Kratos session is the real credential. |
+| Session | Ory Kratos session cookie `ory_kratos_session` (set by `/.ory/…`, `SameSite=Lax`, sent automatically since same-origin). The API validates it with Kratos `/sessions/whoami` on every request. Non-browser clients may send `Authorization: Bearer <session_token>` instead. Missing → `401 not_authenticated`; expired/invalid → `401 session_invalid`; Kratos down → `503 auth_unavailable`. |
+| fetch | `fetch(url, { credentials: 'same-origin', headers: { 'X-Api-Key': key, 'Content-Type': 'application/json' } })` |
+| Profiles | An app profile is created lazily on the first authenticated request (`id` ≠ Kratos identity id). All ids in this API are **profile ids**. |
+
+### Kratos (browser self-service flows)
+
+Base `/.ory`. Identity traits: `{ email, username }` (username 3–24 chars `[A-Za-z0-9_]`). Both are valid login identifiers.
+
+1. `GET /.ory/self-service/registration/browser` (or `login/browser`) → 303 to `/auth/registration?flow=<id>` (login: `/auth/login`).
+2. SPA page loads `GET /.ory/self-service/registration/flows?id=<id>` (`Accept: application/json`) → flow JSON with `ui.action`, `ui.method`, `ui.nodes`; render inputs from `ui.nodes`, POST the form (including the `csrf_token` hidden node) to `ui.action`. A successful registration immediately creates a session (cookie) and redirects to `/`.
+3. `GET /.ory/sessions/whoami` tells the client if it is logged in (401 otherwise).
+4. Logout: `GET /.ory/self-service/logout/browser` → JSON `{logout_url}`; navigate to it.
+5. Settings/recovery/verification pages: `/auth/settings|recovery|verification` (same flow pattern).
+
+Non-browser clients can use the `…/api` flow variants and `Authorization: Bearer` (used by `infra/scripts/smoke.sh`).
+
+## 2. Errors
+
+HTTP errors and WS `error` payloads share one shape:
+
+```json
+{ "error": { "code": "room_full", "message": "The room is full", "details": { } } }
+```
+
+(on WS the payload is flat: `{ "reply_to": 12, "code": "...", "message": "...", "details": {} }`). `details` is optional.
+Bodies that fail JSON parsing at the HTTP layer (malformed JSON/wrong content-type) are rejected by the framework with a plain-text 400/415/422 before reaching the app; always send valid `application/json`.
+
+| code | HTTP | meaning / details |
+|---|---|---|
+| `invalid_api_key` | 401 | missing/wrong `X-Api-Key` |
+| `not_authenticated` | 401 | no session cookie/token |
+| `session_invalid` | 401 | Kratos rejected the session |
+| `auth_unavailable` | 503 | Kratos unreachable |
+| `validation_failed` | 422 | `details` = `{ field: ["msg", …] }` |
+| `bad_status` | 400 | unknown `?status=` |
+| `room_not_found` / `game_not_found` / `profile_not_found` | 404 | |
+| `not_a_member` | 403 | caller is not in the room |
+| `not_host` | 403 | only the host may start |
+| `forfeited` | 403 | caller already left this game |
+| `origin_not_allowed` | 403 | WS `Origin` not in `ALLOWED_ORIGINS` |
+| `already_in_room` | 409 | caller is in another lobby/game; `details.room_id` |
+| `room_full` | 409 | |
+| `room_not_joinable` | 409 | game already started |
+| `already_started` | 409 | start called twice |
+| `not_enough_players` | 409 | need 2–4 members; `details.players` |
+| `game_in_progress` | 409 | `leave` during a game → use resign |
+| `game_over` | 409 | action after the game ended |
+| `not_your_turn` | 409 | |
+| `not_seated` | 409 | |
+| `illegal_action` | 422 | rules rejected it; `details.reason` is the rules error tag (e.g. `cannot_afford`, `wrong_phase`, `not_your_turn`, `invalid_action: …`) |
+| `not_in_room` (WS) | 409 | send `room.resume` first |
+| `bad_envelope` / `unsupported_version` / `unknown_type` / `bad_payload` (WS) | 400 | malformed frame / `v` ≠ 1 / unknown `type` / payload doesn't match |
+| `internal` | 500 | |
+
+## 3. REST
+
+All responses are JSON objects. 2xx bodies below; errors per §2. `{id}` is a room id.
+
+| Method & path | Body | Success | Notes |
+|---|---|---|---|
+| `GET /api/health` | – | `200 {status:"ok"\|"degraded", db, version, protocol:1}` | no key/session needed |
+| `GET /api/me` | – | `{ profile }` | creates profile on first call |
+| `PATCH /api/me` | `{display_name}` (1–32 chars) | `{ profile }` | |
+| `GET /api/rooms?status=lobby` | – | `{ rooms: RoomSummary[] }` | `status` ∈ lobby (default), playing, finished; newest first, max 100 |
+| `POST /api/rooms` | `{name (1–40), max_players (2–4, default 4)}` | `201 {room: RoomDetail}` | caller becomes host + member; `409 already_in_room` |
+| `POST /api/rooms/join` | `{code}` (6 chars, case-insensitive) | `{room}` | |
+| `GET /api/rooms/{id}` | – | `{room}` | members only |
+| `POST /api/rooms/{id}/join` | – | `{room}` | idempotent if already a member |
+| `POST /api/rooms/{id}/leave` | – | `{ok:true}` | lobby only (`409 game_in_progress` otherwise); last member leaving deletes the room; host leaving hands host to the earliest remaining member; no-op for finished rooms |
+| `POST /api/rooms/{id}/start` | – | `{room}` | host only, 2–4 members; seats are assigned by join order (seat 0 moves first) |
+| `POST /api/rooms/{id}/resign` | – | `{ok:true}` | forfeit the running game |
+| `GET /api/rooms/{id}/game` | – | `{ game: GameState\|null }` | REST fallback of the WS `game.state` payload |
+| `GET /api/rooms/{id}/chat?before=<chat_id>&limit=50` | – | `{ messages: ChatMessage[] }` | oldest→newest; limit 1–200; page back with `before=<smallest id>` |
+
+Joining/leaving/starting via REST is the **only** way to change membership; WebSocket clients are notified through `room.updated` / `lobby.*` events.
+
+### Types
+
+```ts
+type Profile = { id, username, display_name, email?, created_at }          // email only on /api/me
+type RoomSummary = { id, name, host_id, host_name, max_players, player_count, status, created_at }
+type RoomDetail = {
+  id, code, name, host_id, max_players,
+  status: 'lobby'|'playing'|'finished'|'closed',
+  game_id: string|null, created_at, updated_at,
+  members: Member[]                                                       // ordered by seat, then join time
+}
+type Member = { user_id, username, display_name, seat: number|null, presence: 'present'|'away'|'forfeited', joined_at }
+type ChatMessage = { id: number, room_id, user_id, username, display_name, body, client_msg_id: string|null, created_at }
+```
+
+`RoomDetail.members[].presence` is the *persisted* seat state (`present`, `away` = auto-played, `forfeited`). Live connectivity is the WS `presence` event.
+
+## 4. WebSocket `/api/ws`
+
+`GET /api/ws?api_key=<key>` with the session cookie, upgrade to WebSocket. The HTTP handshake fails (JSON error, §2) with 401/403 when the key, session or `Origin` is bad — handle by re-authenticating, not by blind retrying. Text frames only (binary → `bad_envelope`). Max frame 64 KiB.
+
+### 4.1 Envelope
+
+```json
+{ "v": 1, "type": "game.action", "seq": 17, "payload": { } }
+```
+
+* `v` — protocol version (must be 1 from the client; defaults to 1 if omitted).
+* **Client → server `seq`**: a counter *you* choose (increment per message). The server echoes it as `payload.reply_to` in `ack` / `error` so you can correlate.
+* **Server → client `seq`**: the room event counter. Every room-scoped broadcast (`presence`, `room.updated`, `game.state`, `chat.message`) increments it by exactly 1 for the room and is delivered with the same value to everyone. Connection-scoped messages (`welcome`, `pong`, `ack`, `error`, `lobby.*`, `room.left/closed`) carry `seq: 0`. `room.snapshot` carries the room's current `seq`.
+* The counter lives in server memory: it restarts at 0 after a server restart. Therefore **a `room.snapshot` always replaces your stored `last_seq`**. A gap (`seq` > last+1 for a room event) means a missed message: send `room.resume` again.
+* All server payloads are idempotent: apply `game.state` if `version >= current`, dedupe chat by `id`, `presence`/`room.updated` are last-write-wins.
+
+### 4.2 Client → server messages
+
+| type | payload | reply |
+|---|---|---|
+| `ping` | `{t?: any}` | `pong` |
+| `lobby.subscribe` | – | `lobby.snapshot`, then live `lobby.room_upsert` / `lobby.room_removed` |
+| `lobby.unsubscribe` | – | `ack` |
+| `room.resume` | `{room_id, last_seq?: number, last_chat_id?: number}` | `room.snapshot` (or `error`). Attaches this socket to the room channel. Use it for the first attach **and** every reconnect. Must be a member (REST join first). A socket is attached to one room at a time; resuming another room detaches the previous. |
+| `game.action` | `{action_id: uuid, action: <rules Action>}` | `ack {status:"applied"\|"duplicate", version}` or `error`; the resulting `game.state` is broadcast to everyone |
+| `game.resign` | – | `ack` (+ `game.state` reason `forfeit`) |
+| `chat.send` | `{client_msg_id?: uuid, body}` (1–500 chars, trimmed) | `ack {client_msg_id}`; broadcast `chat.message` to everyone incl. sender |
+
+`game.action.action` is the casper-rules `Action` JSON (`{"type": "...", …}`):
+`take_three_different {colors:[color…]}`, `take_two_same {color}`, `reserve_visible {card}`, `reserve_deck {tier}`, `purchase_visible {card}`, `purchase_reserved {card}`, `discard_tokens {tokens:{white,blue,green,red,black,gold}}`, `choose_noble {noble}`, `pass`. Colors: `white|blue|green|red|black`. See `crates/rules` for exact legality.
+
+**Idempotency:** `action_id` must be a fresh UUID per *intended* action and **reused when retrying** the same action (timeout, reconnect). The server remembers every `action_id` per game: a retry returns `ack {status:"duplicate", version}` and changes nothing. Same for `client_msg_id` on chat (duplicate = silently ignored, still acked).
+
+### 4.3 Server → client messages
+
+| type | seq | payload |
+|---|---|---|
+| `welcome` | 0 | `{protocol:1, conn_id, user: Profile, heartbeat_ms, idle_timeout_ms, reconnect_grace_ms, server_time}` — first message on every connection |
+| `pong` | 0 | `{t, server_time}` |
+| `ack` | 0 | `{reply_to, type?, …}` (see §4.2) |
+| `error` | 0 | `{reply_to, code, message, details?}` (`reply_to` 0 when the frame couldn't be parsed) |
+| `lobby.snapshot` | 0 | `{rooms: RoomSummary[]}` (lobby status only) |
+| `lobby.room_upsert` | 0 | `{room: RoomSummary}` |
+| `lobby.room_removed` | 0 | `{room_id}` (deleted, started or finished) |
+| `room.snapshot` | room seq | `{room: RoomDetail, game: GameState\|null, chat: ChatMessage[], presence: [{user_id, state}], resumed_from_seq, you: user_id}` |
+| `room.updated` | room seq | `{room: RoomDetail}` (join/leave/host change/status change) |
+| `room.left` | 0 | `{room_id}` — *you* are no longer a member; stop using the room |
+| `room.closed` | 0 | `{room_id}` — room deleted |
+| `presence` | room seq | `{user_id, state, grace_ms?}` |
+| `game.state` | room seq | `GameState` (per recipient) |
+| `chat.message` | room seq | `{message: ChatMessage}` |
+
+`presence.state`: `connected` · `disconnected` (grace running, `grace_ms` = time before seat is marked away) · `away` (grace over; turns are auto-played) · `forfeited`.
+In `room.snapshot.presence` the `state` is derived: `connected` if a socket is attached, else `disconnected`/`away`/`forfeited`.
+
+```ts
+type GameState = {
+  game_id, version: number,              // number of log entries; strictly increases
+  status: 'playing'|'finished'|'abandoned',
+  reason: 'started'|'action'|'auto_skip'|'forfeit'|'snapshot',
+  you_seat: number|null, turn_seat: number|null,   // turn_seat null when over
+  seats: string[],                       // user id per seat index
+  view: PublicGameState,                 // casper-rules public_view for *you* (no deck order, others' hidden reserves redacted)
+  events: object[],                      // casper-rules Events produced by this transition, redacted for you
+  actor_seat: number|null, action_id: string|null,
+  winners: string[]|null                 // user ids once over (several = shared win)
+}
+```
+
+Every `game.state` carries the *whole* view, so a client never needs to replay events; use `events` only for animation.
+
+### 4.4 Heartbeat
+
+* Server sends a WebSocket protocol **ping** frame every `heartbeat_ms` (15 s); browsers answer automatically.
+* The server closes a socket after `idle_timeout_ms` (45 s) with no inbound frame (pongs count).
+* Clients should additionally send app-level `ping` every ~20 s and treat a missing `pong` within ~10 s as a dead connection (browsers do not surface protocol pings) → close and reconnect.
+
+### 4.5 Reconnect sequence (client)
+
+State to keep per room: `last_seq`, `last_chat_id` (highest chat `id` seen), unacked actions `{action_id, action}`.
+
+1. Socket closed/errored/heartbeat lost → show "reconnecting"; retry with exponential backoff + jitter (0.5 s → 10 s cap). On handshake `401` stop and re-login; on `403 origin_not_allowed` stop.
+2. New socket → expect `welcome`.
+3. Send `room.resume {room_id, last_seq, last_chat_id}`.
+4. Receive `room.snapshot`: **replace** room/game/presence state, append `chat` (deduped by id; contains everything after `last_chat_id`, or the latest 50 if omitted), set `last_seq = envelope.seq`.
+5. Re-send every unacked action with its **original** `action_id` (duplicate-safe). Drop it from the queue on `ack` (either status) or on a terminal `error` (`not_your_turn`, `illegal_action`, `game_over`).
+6. Resume normal operation; if later a room event arrives with `seq != last_seq + 1`, run steps 3–4 again.
+7. Also re-send `lobby.subscribe` if the lobby view was open.
+
+Server side: on socket close the server broadcasts `presence disconnected` (with `grace_ms`) but keeps the seat. Within the grace period a resume restores everything with no visible effect on the game. See §5 for what happens afterwards.
+
+## 5. Disconnect policy (stall prevention)
+
+Timers (env `RECONNECT_GRACE_SECS`=60, `ABANDON_AFTER_SECS`=600, measured from the disconnect):
+
+| Phase | Lobby | Game in progress |
+|---|---|---|
+| 0 – `grace_ms` | seat kept | seat kept, game waits for them |
+| after grace | member removed from the room (host passes on) | seat `away`: whenever it is their turn the engine plays the first legal action for them (`pass`/take tokens/discard/first noble) so the table keeps moving; `game.state.reason = "auto_skip"` |
+| after abandon | – | seat `forfeited`; one player left ⇒ they win (`status finished`), none left ⇒ `abandoned` |
+
+Reconnecting (any socket attached via `room.resume`) while `away` makes the seat `present` again immediately; `forfeited` is final. Server restart: every member of every open room is treated as freshly disconnected (timers restart), game state is restored from Postgres.
+A connected-but-idle player is not timed out (no turn clock in v1).

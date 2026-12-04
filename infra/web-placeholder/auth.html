@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Casper – sign in</title>
+<style>body{font:16px system-ui;margin:2rem auto;max-width:24rem;padding:0 1rem;background:#0f1115;color:#e8e8ea}
+input,button{display:block;width:100%;box-sizing:border-box;margin:.4rem 0;padding:.6rem;font:inherit}.m{color:#ffb4b4}</style>
+</head><body>
+<h1 id="t">…</h1><form id="f"></form><p class="m" id="msg"></p>
+<script>
+// Minimal Kratos self-service renderer (placeholder until apps/web provides real pages).
+const kind = location.pathname.split('/').filter(Boolean)[1] || 'login';
+t.textContent = kind;
+const flow = new URLSearchParams(location.search).get('flow');
+if (!flow) location.href = `/.ory/self-service/${kind}/browser`;
+else fetch(`/.ory/self-service/${kind}/flows?id=${flow}`, {headers:{Accept:'application/json'}})
+  .then(r=>r.json()).then(fl=>{
+    f.action = fl.ui.action; f.method = fl.ui.method;
+    for (const n of fl.ui.nodes) {
+      const a = n.attributes; if (a.node_type !== 'input') continue;
+      const i = document.createElement(a.type==='submit'?'button':'input');
+      i.name = a.name; i.type = a.type; if (a.value) i.value = a.value;
+      if (a.type==='submit') i.textContent = n.meta.label?.text || 'Submit';
+      else if (a.type!=='hidden') i.placeholder = n.meta.label?.text || a.name;
+      f.append(i);
+    }
+    msg.textContent = (fl.ui.messages||[]).map(m=>m.text).join(' ');
+  });
+</script></body></html>

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Casper</title>
+<style>body{font:16px system-ui;margin:2rem auto;max-width:36rem;padding:0 1rem;background:#0f1115;color:#e8e8ea}a{color:#8ab4ff}code{background:#1c1f26;padding:.1em .3em;border-radius:4px}</style>
+</head><body>
+<h1>Casper</h1>
+<p>Backend is up. The web app (<code>apps/web</code>) is not built yet — this is a placeholder.</p>
+<p><a href="/.ory/self-service/registration/browser">Register</a> · <a href="/.ory/self-service/login/browser">Log in</a></p>
+<pre id="out">checking API…</pre>
+<script src="/casper-config.js"></script>
+<script>
+const c = window.__CASPER__ || {};
+fetch('/api/health').then(r=>r.json()).then(j=>out.textContent='API health: '+JSON.stringify(j))
+ .then(()=>fetch('/api/me',{headers:{'X-Api-Key':c.apiKey}})).then(r=>r.json())
+ .then(j=>out.textContent+='\n/api/me: '+JSON.stringify(j)).catch(e=>out.textContent=String(e));
+</script></body></html>

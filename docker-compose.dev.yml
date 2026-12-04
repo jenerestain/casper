@@ -1,0 +1,6 @@
+# Dev extras: `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile mail up -d`
+# Publishes the Mailslurper UI on loopback only.
+services:
+  mailslurper:
+    ports:
+      - "127.0.0.1:${MAILSLURPER_UI_PORT:-4436}:4436"

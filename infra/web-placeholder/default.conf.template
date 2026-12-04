@@ -1,0 +1,8 @@
+server {
+    listen ${CASPER_WEB_PORT};
+    root /usr/share/nginx/html;
+    index index.html;
+    location = /healthz { return 200 "ok\n"; }
+    location /auth/ { try_files /auth.html =404; }
+    location / { try_files $uri $uri/ /index.html; }
+}

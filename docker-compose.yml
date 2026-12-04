@@ -1,0 +1,140 @@
+# Casper — `make env && docker compose up -d --build`
+# Only nginx publishes a port (bind address/port from .env). Everything else is on the internal network.
+name: casper
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    <<: *restart
+    ports:
+      - "${CASPER_BIND_ADDR:-127.0.0.1}:${CASPER_HTTP_PORT:-8088}:80"
+    environment:
+      CASPER_API_PORT: ${CASPER_API_PORT:-3000}
+      CASPER_WEB_PORT: ${CASPER_WEB_PORT:-3001}
+      KRATOS_PUBLIC_PORT: ${KRATOS_PUBLIC_PORT:-4433}
+      CASPER_API_KEY: ${CASPER_API_KEY:?set CASPER_API_KEY in .env}
+      NGINX_ENVSUBST_FILTER: ^CASPER_|^KRATOS_
+    volumes:
+      - ./infra/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      api: { condition: service_healthy }
+      kratos: { condition: service_healthy }
+      web: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    <<: *restart
+    environment:
+      BIND_ADDR: 0.0.0.0:${CASPER_API_PORT:-3000}
+      DATABASE_URL: postgres://${POSTGRES_APP_USER:-casper}:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD}@postgres-app:5432/${POSTGRES_APP_DB:-casper}
+      API_KEY: ${CASPER_API_KEY:?set CASPER_API_KEY in .env}
+      KRATOS_PUBLIC_URL: http://kratos:${KRATOS_PUBLIC_PORT:-4433}
+      ALLOWED_ORIGINS: ${CASPER_PUBLIC_URL:-http://localhost:8088}
+      RECONNECT_GRACE_SECS: ${RECONNECT_GRACE_SECS:-60}
+      ABANDON_AFTER_SECS: ${ABANDON_AFTER_SECS:-600}
+      RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+    depends_on:
+      postgres-app: { condition: service_healthy }
+      kratos: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/casper-api", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  web:
+    build: ./infra/web-placeholder   # swap for apps/web when it exists
+    <<: *restart
+    environment:
+      CASPER_WEB_PORT: ${CASPER_WEB_PORT:-3001}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:${CASPER_WEB_PORT:-3001}/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  kratos-migrate:
+    image: oryd/kratos:v1.3.1
+    environment:
+      DSN: postgres://${POSTGRES_AUTH_USER:-kratos}:${POSTGRES_AUTH_PASSWORD:?set POSTGRES_AUTH_PASSWORD}@postgres-auth:5432/${POSTGRES_AUTH_DB:-kratos}?sslmode=disable
+    command: migrate sql -e --yes
+    depends_on:
+      postgres-auth: { condition: service_healthy }
+    restart: "no"
+
+  kratos:
+    image: oryd/kratos:v1.3.1
+    <<: *restart
+    entrypoint: ["/bin/sh", "/etc/config/kratos/entrypoint.sh"]
+    command: ["serve", "--watch-courier"]
+    environment:
+      KRATOS_DSN: postgres://${POSTGRES_AUTH_USER:-kratos}:${POSTGRES_AUTH_PASSWORD:?set POSTGRES_AUTH_PASSWORD}@postgres-auth:5432/${POSTGRES_AUTH_DB:-kratos}?sslmode=disable
+      CASPER_PUBLIC_URL: ${CASPER_PUBLIC_URL:-http://localhost:8088}
+      KRATOS_PUBLIC_PORT: ${KRATOS_PUBLIC_PORT:-4433}
+      KRATOS_ADMIN_PORT: ${KRATOS_ADMIN_PORT:-4434}
+      KRATOS_SECRET_COOKIE: ${KRATOS_SECRET_COOKIE:?set KRATOS_SECRET_COOKIE}
+      KRATOS_SECRET_CIPHER: ${KRATOS_SECRET_CIPHER:?set KRATOS_SECRET_CIPHER}
+      KRATOS_SMTP_URI: ${KRATOS_SMTP_URI:-smtp://mailslurper:1025/?disable_starttls=true}
+    volumes:
+      - ./infra/kratos:/etc/config/kratos:ro
+    depends_on:
+      kratos-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:${KRATOS_PUBLIC_PORT:-4433}/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  postgres-auth:
+    image: postgres:17-alpine
+    <<: *restart
+    environment:
+      POSTGRES_USER: ${POSTGRES_AUTH_USER:-kratos}
+      POSTGRES_PASSWORD: ${POSTGRES_AUTH_PASSWORD:?set POSTGRES_AUTH_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_AUTH_DB:-kratos}
+    volumes:
+      - postgres_auth_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_AUTH_USER:-kratos} -d ${POSTGRES_AUTH_DB:-kratos}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres-app:
+    image: postgres:17-alpine
+    <<: *restart
+    environment:
+      POSTGRES_USER: ${POSTGRES_APP_USER:-casper}
+      POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_APP_DB:-casper}
+    volumes:
+      - postgres_app_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_APP_USER:-casper} -d ${POSTGRES_APP_DB:-casper}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional: catches Kratos mails. `docker compose --profile mail up -d`; UI via docker-compose.dev.yml.
+  mailslurper:
+    image: oryd/mailslurper:latest-smtps
+    profiles: ["mail"]
+    <<: *restart
+
+volumes:
+  postgres_auth_data:
+  postgres_app_data:
