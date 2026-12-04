@@ -9,7 +9,7 @@ import { initialState } from '../lib/store';
 // jsdom has no scrollIntoView
 Element.prototype.scrollIntoView = vi.fn();
 
-const msg = (id: number, uid: string, body: string) => ({ id, room_id: 'r', user_id: uid, username: uid, display_name: uid, body, client_msg_id: null, created_at: '2026-01-01T10:00:00Z' });
+const msg = (id: number, uid: string, body: string) => ({ id, room_id: 'r', user_id: uid, username: uid, display_name: uid, avatar_v: 0, body, client_msg_id: null, created_at: '2026-01-01T10:00:00Z' });
 
 describe('ChatPanel', () => {
   it('lists messages, sends trimmed text and clears the input', () => {

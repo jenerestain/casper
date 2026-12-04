@@ -1,17 +1,28 @@
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from 'react';
-import { Button, Card, Container, Field, Heading, Input, Inline, Spinner, Stack, Text, Badge } from '../../design-system';
+import { Badge, Button, Card, Container, Heading, Inline, Spinner, Stack, Text } from '../../design-system';
+import { go } from '../../lib/nav';
 import { Logo } from '../Logo';
-import { createFlow, getFlow, safeReturn, submitFlow, type Flow, type FlowKind, type UiNode, type UiText } from '../../lib/kratos';
+import { createFlow, FlowError, getFlow, kratosErrorId, safeReturn, submitFlow, type Flow, type FlowKind } from '../../lib/kratos';
+import { FlowInputs, FlowMessages, initialValues, nodeLabel, submitNodes, visibleInputs } from './flowUi';
 
-const TITLES: Record<FlowKind, { title: string; sub: string }> = {
+export type AuthKind = Exclude<FlowKind, 'settings'>;
+
+const TITLES: Record<AuthKind, { title: string; sub: string }> = {
   login: { title: 'Log in', sub: 'Welcome back — your table is waiting.' },
   registration: { title: 'Create account', sub: 'Pick a username and password to start playing.' },
   recovery: { title: 'Recover account', sub: "We'll email you a code." },
   verification: { title: 'Verify email', sub: 'Confirm your email address.' },
-  settings: { title: 'Settings', sub: 'Update your profile or password.' },
 };
 
-const LINKS: Partial<Record<FlowKind, { text: string; href: string; label: string }[]>> = {
+/** Heading text depends on where the flow is (recovery has a second, code-entry state; login can be a re-auth). */
+export function titleFor(kind: AuthKind, flow: Flow | null): { title: string; sub: string } {
+  if (kind === 'recovery' && flow?.state === 'sent_email') return { title: 'Check your email', sub: 'Enter the 6-digit code we sent you to continue.' };
+  if (kind === 'verification' && flow?.state === 'sent_email') return { title: 'Check your email', sub: 'Enter the code we sent you.' };
+  if (kind === 'login' && flow?.refresh) return { title: 'Confirm it’s you', sub: 'For your security, log in again to change your account details.' };
+  return TITLES[kind];
+}
+
+const LINKS: Partial<Record<AuthKind, { text: string; href: string; label: string }[]>> = {
   login: [
     { text: 'New here?', href: '/auth/registration', label: 'Create an account' },
     { text: 'Forgot it?', href: '/auth/recovery', label: 'Recover account' },
@@ -20,30 +31,21 @@ const LINKS: Partial<Record<FlowKind, { text: string; href: string; label: strin
   recovery: [{ text: 'Remembered it?', href: '/auth/login', label: 'Log in' }],
 };
 
-function label(node: UiNode): string {
-  return node.meta.label?.text ?? node.attributes.name ?? '';
-}
-
-function messages(list: UiText[] | undefined) {
-  return (list ?? []).map((m) => (
-    <Text key={m.id + m.text} size="sm" tone={m.type === 'error' ? 'danger' : m.type === 'success' ? 'success' : 'muted'} role={m.type === 'error' ? 'alert' : undefined}>
-      {m.text}
-    </Text>
-  ));
-}
-
-function initialValues(flow: Flow): Record<string, unknown> {
-  const v: Record<string, unknown> = {};
-  for (const n of flow.ui.nodes) {
-    const a = n.attributes;
-    if (n.type === 'input' && a.name && a.type !== 'submit' && a.type !== 'button' && a.value !== undefined && a.value !== null) v[a.name] = a.value;
+const pathOf = (raw: string | undefined): string | null => {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw, location.href);
+    return u.origin === location.origin ? `${u.pathname}${u.search}` : null;
+  } catch {
+    return null;
   }
-  return v;
-}
+};
 
-export default function AuthFlow({ kind }: { kind: FlowKind }) {
+export default function AuthFlow({ kind }: { kind: AuthKind }) {
   const params = useMemo(() => (typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search)), []);
   const returnTo = safeReturn(params.get('return'));
+  const wantsReturn = params.get('return') !== null;
+  const refresh = kind === 'login' && params.get('refresh') === 'true';
   const [flow, setFlow] = useState<Flow | null>(null);
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState(false);
@@ -51,7 +53,7 @@ export default function AuthFlow({ kind }: { kind: FlowKind }) {
 
   const adopt = useCallback((f: Flow) => {
     setFlow(f);
-    setValues((old) => ({ ...initialValues(f), ...Object.fromEntries(Object.entries(old).filter(([k]) => k !== 'csrf_token' && k !== 'password')) }));
+    setValues((old) => ({ ...initialValues(f), ...Object.fromEntries(Object.entries(old).filter(([k]) => k !== 'csrf_token' && k !== 'password' && k !== 'code')) }));
   }, []);
 
   const start = useCallback(async () => {
@@ -66,16 +68,16 @@ export default function AuthFlow({ kind }: { kind: FlowKind }) {
           f = null;
         }
       }
-      adopt(f ?? (await createFlow(kind)));
+      adopt(f ?? (await createFlow(kind, { returnTo: wantsReturn ? returnTo : undefined, refresh })));
     } catch (e) {
-      // settings requires a session: bounce to login
-      if (kind === 'settings') {
-        location.assign(`/auth/login?return=${encodeURIComponent('/auth/settings')}`);
+      // already signed in and not re-authenticating: nothing to do here
+      if (e instanceof FlowError && kratosErrorId(e.body) === 'session_already_available') {
+        go(returnTo);
         return;
       }
       setFatal(e instanceof Error ? e.message : 'Could not load the form');
     }
-  }, [kind, params, adopt]);
+  }, [kind, params, adopt, returnTo, wantsReturn, refresh]);
 
   useEffect(() => {
     void start();
@@ -86,17 +88,22 @@ export default function AuthFlow({ kind }: { kind: FlowKind }) {
     if (!flow || busy) return;
     setBusy(true);
     try {
-      const payload = { ...values, ...(submitter ? { [submitter.name]: submitter.value } : {}) };
+      const primary = submitNodes(flow)[0];
+      // a secondary button such as "Resend code" posts its own field (email=…) but must keep the method
+      const method = primary?.attributes.name === 'method' && submitter && submitter.name !== 'method' ? { method: String(primary.attributes.value ?? '') } : {};
+      // only fields of the *current* step: a stale `email` from the previous recovery step would make Kratos resend instead of checking the code
+      const fields = new Set(flow.ui.nodes.filter((n) => n.type === 'input' && n.attributes.type !== 'submit' && n.attributes.type !== 'button').map((n) => n.attributes.name));
+      const current = Object.fromEntries(Object.entries(values).filter(([k]) => fields.has(k)));
+      const payload = { ...current, ...method, ...(submitter ? { [submitter.name]: submitter.value } : {}) };
       const r = await submitFlow(flow, payload);
       if (r.kind === 'flow') adopt(r.flow);
       else if (r.kind === 'restart') await start();
+      else if (r.kind === 'reauth') go(`/auth/login?refresh=true&return=${encodeURIComponent(returnTo)}`);
       else if (r.kind === 'redirect') {
         // Kratos returns absolute URLs on its public base; only follow same-origin paths.
-        const u = new URL(r.to, location.href);
-        location.assign(u.origin === location.origin ? `${u.pathname}${u.search}` : returnTo);
-      } else if (kind === 'login' || kind === 'registration') location.assign(returnTo);
-      else if (kind === 'settings') await start();
-      else if (kind === 'recovery' || kind === 'verification') await start();
+        go(pathOf(r.to) ?? returnTo);
+      } else if (kind === 'login' || kind === 'registration') go(returnTo);
+      else await start();
     } catch (err) {
       setFatal(err instanceof Error ? err.message : 'Request failed');
     } finally {
@@ -104,12 +111,12 @@ export default function AuthFlow({ kind }: { kind: FlowKind }) {
     }
   };
 
-  const inputs = (flow?.ui.nodes ?? []).filter((n) => n.type === 'input' && n.attributes.type !== 'hidden' && n.attributes.type !== 'submit' && n.attributes.type !== 'button');
-  const submits = (flow?.ui.nodes ?? []).filter((n) => n.type === 'input' && (n.attributes.type === 'submit' || n.attributes.type === 'button'));
+  const inputs = flow ? visibleInputs(flow) : [];
+  const submits = flow ? submitNodes(flow) : [];
   const hasPasswordStep = inputs.some((n) => n.attributes.name === 'password');
   // Registration is two-step in Kratos 1.3: profile first, then credentials.
   const primarySubmit = submits[0];
-  const t = TITLES[kind];
+  const t = titleFor(kind, flow);
 
   return (
     <main>
@@ -140,36 +147,10 @@ export default function AuthFlow({ kind }: { kind: FlowKind }) {
                   <Spinner /> <Text tone="muted">Loading…</Text>
                 </Inline>
               ) : (
-                <form onSubmit={(e) => onSubmit(e, primarySubmit ? { name: primarySubmit.attributes.name ?? 'method', value: String(primarySubmit.attributes.value ?? '') } : undefined)} noValidate={false} data-testid={`${kind}-form`}>
+                <form onSubmit={(e) => onSubmit(e, primarySubmit ? { name: primarySubmit.attributes.name ?? 'method', value: String(primarySubmit.attributes.value ?? '') } : undefined)} noValidate={false} data-testid={`${kind}-form`} data-flow-state={flow.state}>
                   <Stack gap={4}>
-                    {messages(flow.ui.messages)}
-                    {inputs.map((n) => {
-                      const a = n.attributes;
-                      const name = a.name!;
-                      return (
-                        <Field key={name} label={label(n)} error={n.messages.find((m) => m.type === 'error')?.text} hint={n.messages.find((m) => m.type !== 'error')?.text}>
-                          {({ id, describedBy, invalid }) => (
-                            <Input
-                              id={id}
-                              name={name}
-                              type={a.type ?? 'text'}
-                              required={a.required}
-                              disabled={a.disabled || busy}
-                              pattern={a.pattern}
-                              maxLength={a.maxlength}
-                              autoComplete={a.autocomplete}
-                              autoCapitalize="none"
-                              autoCorrect="off"
-                              spellCheck={false}
-                              invalid={invalid}
-                              aria-describedby={describedBy}
-                              value={String(values[name] ?? '')}
-                              onChange={(e) => setValues((v) => ({ ...v, [name]: e.target.value }))}
-                            />
-                          )}
-                        </Field>
-                      );
-                    })}
+                    <FlowMessages list={flow.ui.messages} />
+                    <FlowInputs nodes={inputs.filter((n) => n.attributes.name !== 'email' || flow.state !== 'sent_email')} values={values} onChange={(name, value) => setValues((v) => ({ ...v, [name]: value }))} disabled={busy} />
                     <Stack gap={3}>
                       {submits.map((n, i) => (
                         <Button
@@ -181,17 +162,15 @@ export default function AuthFlow({ kind }: { kind: FlowKind }) {
                           loading={busy && i === 0}
                           onClick={i === 0 ? undefined : (e) => void onSubmit(e as unknown as SyntheticEvent, { name: n.attributes.name ?? 'method', value: String(n.attributes.value ?? '') })}
                         >
-                          {kind === 'registration' && !hasPasswordStep && i === 0 ? 'Continue' : label(n) || 'Continue'}
+                          {kind === 'registration' && !hasPasswordStep && i === 0 ? 'Continue' : nodeLabel(n) || 'Continue'}
                         </Button>
                       ))}
                     </Stack>
-                    {flow.ui.nodes.some((n) => n.messages.length > 0 && n.attributes.type === 'hidden') ? (
-                      <Badge tone="danger">Please reload and try again</Badge>
-                    ) : null}
+                    {flow.ui.nodes.some((n) => n.messages.length > 0 && n.attributes.type === 'hidden') ? <Badge tone="danger">Please reload and try again</Badge> : null}
                   </Stack>
                 </form>
               )}
-              {LINKS[kind] ? (
+              {LINKS[kind] && !refresh ? (
                 <Stack gap={1} align="center">
                   {LINKS[kind]!.map((l) => (
                     <Text key={l.href} size="sm" tone="muted">
@@ -202,6 +181,13 @@ export default function AuthFlow({ kind }: { kind: FlowKind }) {
                     </Text>
                   ))}
                 </Stack>
+              ) : null}
+              {refresh ? (
+                <Text size="sm" tone="muted" className="text-center">
+                  <a className="text-accent underline" href={returnTo}>
+                    Cancel
+                  </a>
+                </Text>
               ) : null}
             </Stack>
           </Card>

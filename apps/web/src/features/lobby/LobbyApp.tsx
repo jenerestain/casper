@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { Avatar, Badge, Button, Card, Container, EmptyState, Field, Heading, IconButton, Inline, Input, Panel, Select, Spinner, Stack, Text, ToastProvider, useToast } from '../../design-system';
 import { api, ApiError } from '../../lib/api';
+import { avatarSrc } from '../../lib/avatar';
 import { Connection } from '../../lib/connection';
 import { describeError } from '../../lib/errors';
 import { useClientState } from '../../lib/hooks';
@@ -100,10 +101,12 @@ function LobbyInner() {
           <a href="/" aria-label="Casper home"><Logo size="sm" /></a>
           <Inline gap={3}>
             {state.me ? (
-              <Inline gap={2} className="max-w-[40vw]">
-                <Avatar name={state.me.display_name} size="sm" presence="online" />
-                <Text size="sm" weight="bold" truncate data-testid="me-name">{state.me.display_name}</Text>
-              </Inline>
+              <a href="/settings" aria-label="Account settings" data-testid="open-settings" className="min-w-0">
+                <Inline gap={2} className="max-w-[40vw]">
+                  <Avatar name={state.me.display_name} src={avatarSrc(state.me.id, state.me.avatar_v)} size="sm" presence="online" />
+                  <Text size="sm" weight="bold" truncate data-testid="me-name">{state.me.display_name}</Text>
+                </Inline>
+              </a>
             ) : null}
             <IconButton icon="logout" label="Log out" variant="ghost" onClick={() => void logout()} data-testid="logout" />
           </Inline>

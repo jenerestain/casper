@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, Card, Heading, Icon, Inline, Stack, Text } from '../../design-system';
+import { avatarSrc } from '../../lib/avatar';
 import type { ClientState } from '../../lib/store';
 import { PlayerBadge } from '../game/parts';
 
@@ -38,7 +39,7 @@ export function LobbyRoom({ state, isHost, canStart, busy, onStart, onLeave }: {
             <ul className="m-0 flex list-none flex-col gap-2 p-0" data-testid="member-list">
               {room.members.map((m) => (
                 <li key={m.user_id} className="rounded-md bg-surface-2 p-2">
-                  <PlayerBadge name={m.display_name} presence={state.presence[m.user_id]} you={m.user_id === state.me?.id} host={m.user_id === room.host_id} />
+                  <PlayerBadge name={m.display_name} avatar={avatarSrc(m.user_id, m.avatar_v)} presence={state.presence[m.user_id]} you={m.user_id === state.me?.id} host={m.user_id === room.host_id} />
                 </li>
               ))}
             </ul>

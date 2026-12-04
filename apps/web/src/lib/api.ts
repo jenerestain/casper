@@ -1,3 +1,4 @@
+import { setAvatarToken } from './avatar';
 import { getConfig } from './config';
 import type { ApiErrorBody, ChatMessage, Profile, RoomDetail, RoomStatus, RoomSummary, GameState } from './protocol';
 
@@ -36,7 +37,7 @@ export class ApiClient {
     this.key = opts.apiKey ?? (() => getConfig().apiKey);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, raw?: Blob): Promise<T> {
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.base()}${path}`, {
@@ -45,9 +46,9 @@ export class ApiClient {
         headers: {
           'X-Api-Key': this.key(),
           Accept: 'application/json',
-          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(raw ? { 'Content-Type': raw.type || 'application/octet-stream' } : body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
       });
     } catch {
       throw new ApiError(0, 'network', 'Network error — check your connection');
@@ -68,8 +69,16 @@ export class ApiClient {
     return json as T;
   }
 
-  me = () => this.request<{ profile: Profile }>('GET', '/me').then((r) => r.profile);
-  updateMe = (display_name: string) => this.request<{ profile: Profile }>('PATCH', '/me', { display_name }).then((r) => r.profile);
+  private profileOf = (r: { profile: Profile; avatar_token?: string }) => {
+    setAvatarToken(r.avatar_token);
+    return r.profile;
+  };
+  me = () => this.request<{ profile: Profile; avatar_token?: string }>('GET', '/me').then(this.profileOf);
+  updateMe = (display_name: string) => this.request<{ profile: Profile }>('PATCH', '/me', { display_name }).then(this.profileOf);
+  /** PUT the raw image (png/jpeg/webp ≤ 2 MB); the server crops and pixelates it. */
+  uploadAvatar = (file: Blob) => this.request<{ profile: Profile }>('PUT', '/me/avatar', undefined, file).then(this.profileOf);
+  chooseAvatarPreset = (preset: number) => this.request<{ profile: Profile }>('POST', '/me/avatar/preset', { preset }).then(this.profileOf);
+  removeAvatar = () => this.request<{ profile: Profile }>('DELETE', '/me/avatar').then(this.profileOf);
   listRooms = (status: RoomStatus = 'lobby') => this.request<{ rooms: RoomSummary[] }>('GET', `/rooms?status=${status}`).then((r) => r.rooms);
   createRoom = (name: string, max_players: number) => this.request<{ room: RoomDetail }>('POST', '/rooms', { name, max_players }).then((r) => r.room);
   joinByCode = (code: string) => this.request<{ room: RoomDetail }>('POST', '/rooms/join', { code }).then((r) => r.room);

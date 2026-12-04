@@ -1,0 +1,7 @@
+---
+import Base from '../layouts/Base.astro';
+import SettingsApp from '../features/account/SettingsApp';
+---
+<Base title="Settings">
+  <SettingsApp client:only="react" />
+</Base>

@@ -34,8 +34,11 @@ export interface UiNode {
 export interface Flow {
   id: string;
   type: string;
+  /** recovery: choose_method → sent_email → passed_challenge; settings: show_form → success */
   state?: string;
   expires_at?: string;
+  return_to?: string;
+  refresh?: boolean;
   ui: { action: string; method: string; nodes: UiNode[]; messages?: UiText[] };
 }
 
@@ -72,12 +75,28 @@ async function json(res: Response) {
 
 const HEADERS = { Accept: 'application/json' };
 
-export async function createFlow(kind: FlowKind, returnTo?: string): Promise<Flow> {
-  const q = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : '';
-  const res = await fetch(`${base()}/self-service/${kind}/browser${q}`, { credentials: 'same-origin', headers: HEADERS });
+export interface CreateFlowOptions {
+  /** same-origin path to come back to after the flow (Kratos wants an absolute allow-listed URL; we build it) */
+  returnTo?: string;
+  /** login only: re-authenticate an existing session (privileged settings actions) */
+  refresh?: boolean;
+}
+
+export async function createFlow(kind: FlowKind, opts: CreateFlowOptions = {}): Promise<Flow> {
+  const q = new URLSearchParams();
+  if (opts.returnTo) q.set('return_to', `${location.origin}${safeReturn(opts.returnTo)}`);
+  if (opts.refresh) q.set('refresh', 'true');
+  const qs = q.toString();
+  const res = await fetch(`${base()}/self-service/${kind}/browser${qs ? `?${qs}` : ''}`, { credentials: 'same-origin', headers: HEADERS });
   const body = await json(res);
   if (!res.ok) throw new FlowError(res.status, `Could not start ${kind}`, body);
   return body as Flow;
+}
+
+/** Kratos error id inside an error body (`{error:{id}}`), if any. */
+export function kratosErrorId(body: unknown): string | undefined {
+  const id = (body as { error?: { id?: unknown } } | null)?.error?.id;
+  return typeof id === 'string' ? id : undefined;
 }
 
 export async function getFlow(kind: FlowKind, id: string): Promise<Flow> {
@@ -105,7 +124,11 @@ export type SubmitResult =
   | { kind: 'done'; body: unknown }
   | { kind: 'redirect'; to: string }
   | { kind: 'flow'; flow: Flow }
+  /** privileged action needs a fresh login (`session_refresh_required`): send the user to re-authenticate */
+  | { kind: 'reauth' }
   | { kind: 'restart' };
+
+const isFlow = (b: unknown): b is Flow => !!b && typeof b === 'object' && 'ui' in b && 'id' in b;
 
 export async function submitFlow(flow: Flow, values: Record<string, unknown>): Promise<SubmitResult> {
   const res = await fetch(sameOriginAction(flow.ui.action), {
@@ -115,9 +138,12 @@ export async function submitFlow(flow: Flow, values: Record<string, unknown>): P
     body: JSON.stringify(nest(values)),
   });
   const body = (await json(res)) as Record<string, unknown> | null;
-  if (res.ok) return { kind: 'done', body };
-  if (res.status === 400 && body && 'ui' in body) return { kind: 'flow', flow: body as unknown as Flow };
+  // Successful settings/recovery steps answer 200 with the *next state of the same flow* (e.g. recovery
+  // `sent_email` with the code field, settings `success`): render it instead of starting over.
+  if (res.ok) return isFlow(body) ? { kind: 'flow', flow: body } : { kind: 'done', body };
+  if (res.status === 400 && isFlow(body)) return { kind: 'flow', flow: body };
   if (res.status === 422 && body && typeof body.redirect_browser_to === 'string') return { kind: 'redirect', to: body.redirect_browser_to };
+  if (res.status === 403 && kratosErrorId(body) === 'session_refresh_required') return { kind: 'reauth' };
   if (res.status === 410 || res.status === 403) return { kind: 'restart' };
   throw new FlowError(res.status, 'Request failed', body);
 }
@@ -151,4 +177,9 @@ export function safeReturn(raw: string | null | undefined, fallback = '/lobby'):
 
 export function loginUrl(returnTo?: string): string {
   return returnTo ? `/auth/login?return=${encodeURIComponent(returnTo)}` : '/auth/login';
+}
+
+/** Login page that re-authenticates the current session, then comes back to `returnTo` (privileged settings). */
+export function reauthUrl(returnTo: string): string {
+  return `/auth/login?refresh=true&return=${encodeURIComponent(returnTo)}`;
 }

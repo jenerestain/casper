@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { cx } from './cx';
 import { Icon } from './icons';
 import { Inline } from './layout';
@@ -46,12 +46,15 @@ export function avatarColor(seed: string): string {
 export type PresenceDot = 'online' | 'away' | 'offline' | undefined;
 
 /** Square pixel avatar with initials and an optional presence dot. */
-export function Avatar({ name, size = 'md', presence, className }: { name: string; size?: 'sm' | 'md' | 'lg'; presence?: PresenceDot; className?: string }) {
-  const dim = { sm: 'size-8 text-2xs', md: 'size-10 text-xs', lg: 'size-14 text-base' }[size];
+export function Avatar({ name, size = 'md', presence, src, className }: { name: string; size?: 'sm' | 'md' | 'lg' | 'xl'; presence?: PresenceDot; /** picture URL; initials are shown when absent or while it fails to load */ src?: string; className?: string }) {
+  const dim = { sm: 'size-8 text-2xs', md: 'size-10 text-xs', lg: 'size-14 text-base', xl: 'size-24 text-xl' }[size];
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  const showImg = !!src && !failed;
   const dot = { online: 'bg-success', away: 'bg-warning', offline: 'bg-faint' };
   return (
-    <span className={cx('relative inline-flex shrink-0 items-center justify-center rounded-md border-2 border-bg font-pixel text-on-primary shadow-pixel-sm', dim, avatarColor(name), className)} aria-hidden>
-      {name.trim().slice(0, 2).toUpperCase() || '?'}
+    <span className={cx('relative inline-flex shrink-0 items-center justify-center rounded-md border-2 border-bg font-pixel text-on-primary shadow-pixel-sm', dim, showImg ? 'bg-surface-3' : avatarColor(name), className)} data-avatar={showImg ? 'image' : 'initials'} aria-hidden>
+      {showImg ? <img src={src} alt="" width={64} height={64} onError={() => setFailed(true)} className="pixelated size-full rounded-sm object-cover" /> : name.trim().slice(0, 2).toUpperCase() || '?'}
       {presence ? <span data-presence={presence} className={cx('absolute -bottom-1 -right-1 size-3 border-2 border-bg', dot[presence])} /> : null}
     </span>
   );

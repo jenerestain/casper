@@ -170,6 +170,24 @@ describe('small primitives', () => {
   });
 });
 
+describe('Avatar picture', () => {
+  it('shows the picture crisply, and falls back to initials when it fails to load or is absent', () => {
+    const { rerender } = render(<Avatar name="Ada" src="/api/avatars/u1?v=1&t=x" />);
+    const img = document.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('/api/avatars/u1?v=1&t=x');
+    expect(img.className).toContain('pixelated');
+    expect(document.querySelector('[data-avatar="image"]')).not.toBeNull();
+    fireEvent.error(img);
+    expect(document.querySelector('img')).toBeNull();
+    expect(document.querySelector('[data-avatar="initials"]')?.textContent).toBe('AD');
+    // a new URL (changed picture) gets another chance
+    rerender(<Avatar name="Ada" src="/api/avatars/u1?v=2&t=x" />);
+    expect(document.querySelector('img')).not.toBeNull();
+    rerender(<Avatar name="Ada" />);
+    expect(document.querySelector('img')).toBeNull();
+  });
+});
+
 describe('ToggleTile / PlayerCard', () => {
   it('ToggleTile exposes pressed state, a count badge and a 44px target', () => {
     const onClick = vi.fn();

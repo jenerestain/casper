@@ -135,11 +135,11 @@ export function presenceLabel(p: string | undefined): { text: string; tone: 'suc
   }
 }
 
-export function PlayerBadge({ name, presence, you, turn, host }: { name: string; presence?: string; you?: boolean; turn?: boolean; host?: boolean }) {
+export function PlayerBadge({ name, avatar, presence, you, turn, host }: { name: string; /** picture URL; initials when absent */ avatar?: string; presence?: string; you?: boolean; turn?: boolean; host?: boolean }) {
   const pl = presenceLabel(presence);
   return (
     <Inline gap={2} className="min-w-0">
-      <Avatar name={name} size="sm" presence={presenceDot(presence)} />
+      <Avatar name={name} src={avatar} size="sm" presence={presenceDot(presence)} />
       <Stack gap={0} className="min-w-0">
         <Inline gap={1} className="min-w-0">
           <Text size="sm" weight="bold" truncate>

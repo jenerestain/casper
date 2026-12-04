@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { Avatar, EmptyState, IconButton, Inline, Input, Stack, Text, cx } from '../../design-system';
+import { avatarSrc } from '../../lib/avatar';
 import type { ChatMessage } from '../../lib/protocol';
 import type { PendingChat } from '../../lib/store';
 
@@ -7,6 +8,8 @@ export interface ChatPanelProps {
   messages: ChatMessage[];
   pending: PendingChat[];
   meId: string | undefined;
+  /** picture URL of a sender (initials when it returns undefined) */
+  avatarOf?: (userId: string) => string | undefined;
   onSend: (body: string) => Promise<void> | void;
   onRetry?: (p: PendingChat) => void;
   onDismiss?: (p: PendingChat) => void;
@@ -20,7 +23,7 @@ const time = (iso: string) => {
 };
 
 /** Message list + composer. Shows locally-queued ("sending…") messages until the server echoes them. */
-export function ChatPanel({ messages, pending, meId, onSend, onRetry, onDismiss, disabledReason, className }: ChatPanelProps) {
+export function ChatPanel({ messages, pending, meId, avatarOf, onSend, onRetry, onDismiss, disabledReason, className }: ChatPanelProps) {
   const [text, setText] = useState('');
   const end = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -60,7 +63,7 @@ export function ChatPanel({ messages, pending, meId, onSend, onRetry, onDismiss,
               const mine = m.user_id === meId;
               return (
                 <Inline key={m.id} gap={2} align="start" className={mine ? 'flex-row-reverse' : undefined} data-testid="chat-message">
-                  <Avatar name={m.display_name || m.username} size="sm" />
+                  <Avatar name={m.display_name || m.username} src={avatarOf?.(m.user_id) ?? avatarSrc(m.user_id, m.avatar_v)} size="sm" />
                   <Stack gap={0} className={cx('max-w-4/5 rounded-md border-2 px-3 py-2', mine ? 'border-primary/60 bg-primary/15' : 'border-line bg-surface-2')}>
                     <Inline gap={2} justify="between">
                       <Text size="2xs" tone="muted" weight="bold" truncate>

@@ -1,7 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
-import AuthFlow from '../../features/auth/AuthFlow';
 ---
-<Base title="settings">
-  <AuthFlow kind="settings" client:only="react" />
+<Base title="Settings">
+  <!-- Old URL (Kratos used to point here): settings now live at /settings. Keeps ?flow=… -->
+  <script is:inline>location.replace('/settings' + location.search);</script>
 </Base>

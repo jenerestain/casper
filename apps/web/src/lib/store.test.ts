@@ -7,7 +7,7 @@ const room = (over: Partial<RoomDetail> = {}): RoomDetail => ({
   created_at: '', updated_at: '', members: [], ...over,
 });
 const chat = (id: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
-  id, room_id: 'r1', user_id: 'u2', username: 'bob', display_name: 'Bob', body: `m${id}`, client_msg_id: null, created_at: '', ...over,
+  id, room_id: 'r1', user_id: 'u2', username: 'bob', display_name: 'Bob', avatar_v: 0, body: `m${id}`, client_msg_id: null, created_at: '', ...over,
 });
 const game = (version: number, over: Partial<GameState> = {}): GameState => ({
   game_id: 'g1', version, status: 'playing', reason: 'action', you_seat: 0, turn_seat: 0, seats: ['u1', 'u2'],

@@ -77,6 +77,8 @@ export interface Profile {
   id: string;
   username: string;
   display_name: string;
+  /** picture version; 0 = none (show initials) */
+  avatar_v: number;
   email?: string;
   created_at: string;
 }
@@ -99,6 +101,7 @@ export interface Member {
   user_id: string;
   username: string;
   display_name: string;
+  avatar_v: number;
   seat: number | null;
   presence: SeatPresence;
   joined_at: string;
@@ -123,6 +126,7 @@ export interface ChatMessage {
   user_id: string;
   username: string;
   display_name: string;
+  avatar_v: number;
   body: string;
   client_msg_id: string | null;
   created_at: string;
