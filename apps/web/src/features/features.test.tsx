@@ -49,6 +49,25 @@ describe('DiscardModal', () => {
     fireEvent.click(confirm);
     expect(onConfirm).toHaveBeenCalledWith({ ...emptyTokens(), red: 1 });
   });
+
+  it('starts with no gems selected on the next discard', () => {
+    const onConfirm = vi.fn();
+    const firstHand = { ...emptyTokens(), white: 5, red: 5, gold: 2 };
+    const { rerender } = render(<DiscardModal open busy={false} tokens={firstHand} onConfirm={onConfirm} />);
+    fireEvent.click(screen.getByRole('button', { name: 'More gold' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More gold' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard 2' }));
+    rerender(<DiscardModal open={false} busy={false} tokens={firstHand} onConfirm={onConfirm} />);
+
+    const nextHand = { ...emptyTokens(), white: 5, red: 5, green: 1 };
+    rerender(<DiscardModal open busy={false} tokens={nextHand} onConfirm={onConfirm} />);
+    const confirm = screen.getByRole('button', { name: 'Discard 1' });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'More green' }));
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenLastCalledWith({ ...emptyTokens(), green: 1 });
+  });
 });
 
 describe('ResultsModal', () => {

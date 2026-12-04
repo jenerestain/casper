@@ -37,6 +37,12 @@ map $http_host $forwarded_host {
     ''      $host;
 }
 
+# Keep edge proxies from injecting scripts into HTML served under Casper's CSP.
+map $sent_http_content_type $casper_no_transform {
+    default "";
+    ~^text/html no-transform;
+}
+
 server {
     listen 80;
     set $casper_api    http://api:${CASPER_API_PORT};
@@ -59,6 +65,7 @@ server {
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy same-origin always;
     add_header X-Frame-Options DENY always;
+    add_header Cache-Control $casper_no_transform always;
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; frame-ancestors 'none'" always;
 
     location = /healthz { access_log off; default_type text/plain; return 200 "ok\n"; }

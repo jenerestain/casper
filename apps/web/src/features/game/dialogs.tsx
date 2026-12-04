@@ -4,14 +4,24 @@ import { GEMS, emptyTokens, type Gem, type Noble, type PublicGameState, type Tok
 import { discardNeeded, tokenTotal } from '../../game/hints';
 import { NobleChip, CostPips } from './parts';
 
+interface DiscardProps {
+  tokens: Tokens;
+  busy: boolean;
+  onConfirm: (tokens: Tokens) => void;
+}
+
 /** Mandatory: the hand is over the 10-gem limit. Pick exactly the excess to return. */
-export function DiscardModal({ open, tokens, busy, onConfirm }: { open: boolean; tokens: Tokens; busy: boolean; onConfirm: (t: Tokens) => void }) {
+export function DiscardModal({ open, ...props }: DiscardProps & { open: boolean }) {
+  return open ? <DiscardPicker {...props} /> : null;
+}
+
+function DiscardPicker({ tokens, busy, onConfirm }: DiscardProps) {
   const need = discardNeeded(tokens);
   const [sel, setSel] = useState<Tokens>(emptyTokens());
   const chosen = tokenTotal(sel);
   const bump = (g: Gem, d: number) => setSel((s) => ({ ...s, [g]: Math.max(0, Math.min(tokens[g], s[g] + d)) }));
   return (
-    <Modal open={open} title="Too many gems" dismissible={false} testId="discard-modal" footer={<Button block size="lg" disabled={chosen !== need} loading={busy} onClick={() => onConfirm(sel)}>Discard {need}</Button>}>
+    <Modal open title="Too many gems" dismissible={false} testId="discard-modal" footer={<Button block size="lg" disabled={chosen !== need} loading={busy} onClick={() => onConfirm(sel)}>Discard {need}</Button>}>
       <Stack gap={4}>
         <Text tone="muted">You may hold at most 10 gems. Return exactly <b className="text-text">{need}</b>.</Text>
         <Stack gap={2}>
