@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::models::Profile;
 
-const COLS: &str = "id, kratos_identity_id, username, email, display_name, created_at";
+const COLS: &str = "id, kratos_identity_id, username, email, display_name, avatar_v, created_at";
 
 pub async fn upsert(
     conn: &mut PgConnection,
@@ -15,7 +15,10 @@ pub async fn upsert(
         "INSERT INTO profiles (kratos_identity_id, username, email, display_name)
          VALUES ($1, $2, $3, $2)
          ON CONFLICT (kratos_identity_id) DO UPDATE
-           SET username = EXCLUDED.username, email = EXCLUDED.email, updated_at = now()
+           SET username = EXCLUDED.username, email = EXCLUDED.email, updated_at = now(),
+               -- a display name that was just the username follows it when the username changes
+               display_name = CASE WHEN profiles.display_name = profiles.username
+                                   THEN EXCLUDED.username ELSE profiles.display_name END
          RETURNING {COLS}"
     ))
     .bind(kratos_id)
@@ -62,6 +65,20 @@ pub async fn set_display_name(
     ))
     .bind(id)
     .bind(name)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn set_avatar_version(
+    conn: &mut PgConnection,
+    id: Uuid,
+    version: i64,
+) -> sqlx::Result<Profile> {
+    sqlx::query_as(&format!(
+        "UPDATE profiles SET avatar_v = $2, updated_at = now() WHERE id = $1 RETURNING {COLS}"
+    ))
+    .bind(id)
+    .bind(version)
     .fetch_one(conn)
     .await
 }

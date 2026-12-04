@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -128,6 +129,69 @@ pub fn display_name(raw: &str) -> Result<String, AppError> {
     e.finish(n)
 }
 
+// ---- avatar ------------------------------------------------------------------
+
+/// Largest accepted upload (the body limit on the route is a little above it).
+pub const AVATAR_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageKind {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+/// Validate an avatar upload by size and *magic bytes* (the client's Content-Type is never trusted).
+pub fn avatar_upload(bytes: &[u8]) -> Result<ImageKind, AppError> {
+    if bytes.is_empty() {
+        let mut e = Errors::default();
+        e.add("avatar", "no image was sent");
+        return e.finish(ImageKind::Png);
+    }
+    if bytes.len() > AVATAR_MAX_BYTES {
+        return Err(AppError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "avatar_too_large",
+            "The picture must be at most 2 MB",
+        ));
+    }
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.starts_with(PNG) {
+        Ok(ImageKind::Png)
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Ok(ImageKind::Jpeg)
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Ok(ImageKind::Webp)
+    } else {
+        Err(AppError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "avatar_unsupported_type",
+            "Use a PNG, JPEG or WebP picture",
+        ))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AvatarPresetInput {
+    pub preset: i64,
+}
+
+pub fn avatar_preset(n: i64) -> Result<u8, AppError> {
+    let mut e = Errors::default();
+    if !(1..=i64::from(crate::services::avatar_service::PRESET_COUNT)).contains(&n) {
+        e.add("preset", "unknown preset");
+    }
+    e.finish(n as u8)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AvatarQuery {
+    #[serde(default)]
+    pub v: Option<i64>,
+    #[serde(default)]
+    pub t: Option<String>,
+}
+
 // ---- websocket payloads -----------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -224,6 +288,52 @@ mod tests {
         assert_eq!(history_limit(None), 50);
         assert_eq!(history_limit(Some(9999)), 200);
         assert_eq!(history_limit(Some(-3)), 1);
+    }
+
+    #[test]
+    fn avatar_magic_bytes_and_size() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend([0; 16]);
+        assert_eq!(avatar_upload(&png).unwrap(), ImageKind::Png);
+        assert_eq!(
+            avatar_upload(&[0xFF, 0xD8, 0xFF, 0xE0, 0]).unwrap(),
+            ImageKind::Jpeg
+        );
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8 ".to_vec();
+        webp.extend([0; 8]);
+        assert_eq!(avatar_upload(&webp).unwrap(), ImageKind::Webp);
+        // GIF / SVG / HTML / text are not accepted, whatever the client claims
+        for bad in [
+            &b"GIF89a...."[..],
+            b"<svg xmlns='x'/>",
+            b"<html></html>",
+            b"hello world",
+            b"RIFF\0\0\0\0WAVEfmt ",
+        ] {
+            assert_eq!(
+                avatar_upload(bad).unwrap_err().code,
+                "avatar_unsupported_type"
+            );
+        }
+        assert_eq!(avatar_upload(b"").unwrap_err().code, "validation_failed");
+        let mut big = png.clone();
+        big.resize(AVATAR_MAX_BYTES + 1, 0);
+        let e = avatar_upload(&big).unwrap_err();
+        assert_eq!(
+            (e.status, e.code),
+            (StatusCode::PAYLOAD_TOO_LARGE, "avatar_too_large")
+        );
+        big.truncate(AVATAR_MAX_BYTES);
+        assert!(avatar_upload(&big).is_ok());
+    }
+
+    #[test]
+    fn avatar_presets() {
+        assert_eq!(avatar_preset(1).unwrap(), 1);
+        assert_eq!(avatar_preset(8).unwrap(), 8);
+        for bad in [0, 9, -1] {
+            assert!(avatar_preset(bad).is_err());
+        }
     }
 
     #[test]

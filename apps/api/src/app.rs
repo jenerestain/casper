@@ -13,6 +13,7 @@ use crate::{
     routes,
     services::{
         auth_service::AuthService,
+        avatar_service::{self, AvatarService},
         chat_service::ChatService,
         engine::{self, GameEngine},
         game_service::GameService,
@@ -30,6 +31,9 @@ pub struct AppState {
     pub hub: Arc<Hub>,
     pub auth: Arc<AuthService>,
     pub profiles: Arc<ProfileService>,
+    pub avatars: Arc<AvatarService>,
+    /// Capability token for avatar `<img>` URLs (see `avatar_service::token`).
+    pub avatar_token: Arc<str>,
     pub rooms: Arc<RoomService>,
     pub games: Arc<GameService>,
     pub chat: Arc<ChatService>,
@@ -40,7 +44,9 @@ impl AppState {
         let bus = EventBus::new();
         Self {
             auth: Arc::new(AuthService::new(config.kratos_public_url.clone())),
-            profiles: Arc::new(ProfileService::new(pool.clone())),
+            profiles: Arc::new(ProfileService::new(pool.clone(), bus.clone())),
+            avatars: Arc::new(AvatarService::new(pool.clone(), bus.clone())),
+            avatar_token: avatar_service::token(&config.api_key).into(),
             rooms: Arc::new(RoomService::new(pool.clone(), bus.clone())),
             games: Arc::new(GameService::new(pool.clone(), engine, bus.clone())),
             chat: Arc::new(ChatService::new(pool.clone(), bus.clone())),

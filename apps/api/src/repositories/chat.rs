@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::models::ChatMessage;
 
-const SELECT: &str = "SELECT c.id, c.room_id, c.user_id, p.username, p.display_name, c.body, c.client_msg_id, c.created_at
+const SELECT: &str = "SELECT c.id, c.room_id, c.user_id, p.username, p.display_name, p.avatar_v, c.body, c.client_msg_id, c.created_at
     FROM chat_messages c JOIN profiles p ON p.id = c.user_id";
 
 /// Inserts a message; `None` means the (room,user,client_msg_id) was already stored.

@@ -45,6 +45,10 @@ pub enum AppEvent {
         room_id: Uuid,
         user_id: Uuid,
     },
+    /// A profile changed (display name, username, email, avatar): rooms the user sits in are refreshed.
+    ProfileChanged {
+        user_id: Uuid,
+    },
     GameChanged(Box<GameUpdate>),
     ChatPosted(Box<ChatMessage>),
 }

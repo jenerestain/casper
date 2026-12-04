@@ -5,22 +5,34 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     middleware::from_fn_with_state,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
 use crate::{
     app::AppState,
-    controllers::{chat, games, health, me, rooms},
+    controllers::{avatars, chat, games, health, me, rooms},
     middleware::api_key::require_api_key,
-    ws,
+    validators, ws,
 };
 
 pub fn build(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::show))
         .route("/me", get(me::show).patch(me::update))
+        .route(
+            "/me/avatar",
+            put(me::upload_avatar)
+                .delete(me::remove_avatar)
+                // a little above the validated limit so the validator can answer in JSON
+                .layer(DefaultBodyLimit::max(
+                    validators::AVATAR_MAX_BYTES + 64 * 1024,
+                )),
+        )
+        .route("/me/avatar/preset", post(me::choose_preset))
+        .route("/avatars/presets/{n}", get(avatars::preset))
+        .route("/avatars/{id}", get(avatars::show))
         .route("/rooms", get(rooms::index).post(rooms::create))
         .route("/rooms/join", post(rooms::join_by_code))
         .route("/rooms/{id}", get(rooms::show))

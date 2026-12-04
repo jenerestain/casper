@@ -49,6 +49,13 @@ async fn handle(state: &AppState, ev: AppEvent) {
             }
             Err(e) => tracing::warn!(error = %e, "room dispatch failed"),
         },
+        AppEvent::ProfileChanged { user_id } => match state.rooms.open_rooms_of(user_id).await {
+            // members (name, avatar) are part of RoomDetail: re-send it to everyone at the table
+            Ok(ids) => ids
+                .into_iter()
+                .for_each(|room_id| state.bus.publish(AppEvent::RoomChanged { room_id })),
+            Err(e) => tracing::warn!(error = %e, "profile dispatch failed"),
+        },
         AppEvent::MemberLeft { room_id, user_id } => hub.evict_user(room_id, user_id),
         AppEvent::GameChanged(u) => {
             arm_turn_timer(state, u.room_id, u.version, &u.status);

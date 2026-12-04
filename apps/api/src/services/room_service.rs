@@ -213,6 +213,12 @@ impl RoomService {
         }))
     }
 
+    /// Rooms whose members should hear about a profile change of `user`.
+    pub async fn open_rooms_of(&self, user: Uuid) -> AppResult<Vec<Uuid>> {
+        let mut c = self.pool.acquire().await?;
+        Ok(rooms::open_rooms_of(&mut c, user).await?)
+    }
+
     pub async fn all_active_memberships(&self) -> AppResult<Vec<(Uuid, Uuid)>> {
         let mut c = self.pool.acquire().await?;
         Ok(rooms::active_rooms(&mut c).await?)

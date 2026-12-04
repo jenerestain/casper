@@ -26,7 +26,11 @@ pub fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
 pub async fn require_api_key(State(state): State<AppState>, req: Request, next: Next) -> Response {
     // Inside the nested `/api` router the prefix is already stripped.
     let path = req.uri().path();
-    if path == "/health" {
+    // Avatars are loaded by <img>, which cannot send headers: they carry their own capability token
+    // (`?t=`, checked by the controller) instead of `X-Api-Key`. GET only.
+    if path == "/health"
+        || (path.starts_with("/avatars/") && req.method() == axum::http::Method::GET)
+    {
         return next.run(req).await;
     }
     let from_header = req.headers().get("x-api-key").and_then(|v| v.to_str().ok());

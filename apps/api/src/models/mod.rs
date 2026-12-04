@@ -9,6 +9,8 @@ pub struct Profile {
     pub id: Uuid,
     pub username: String,
     pub display_name: String,
+    /// Version of the stored picture; 0 = none (initials). See docs/protocol.md §8.
+    pub avatar_v: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     #[serde(skip)]
@@ -35,6 +37,7 @@ pub struct Member {
     pub user_id: Uuid,
     pub username: String,
     pub display_name: String,
+    pub avatar_v: i64,
     pub seat: Option<i16>,
     /// present | away | forfeited
     pub presence: String,
@@ -77,6 +80,7 @@ pub struct ChatMessage {
     pub user_id: Uuid,
     pub username: String,
     pub display_name: String,
+    pub avatar_v: i64,
     pub body: String,
     pub client_msg_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,

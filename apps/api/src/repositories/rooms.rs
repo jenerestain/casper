@@ -122,7 +122,7 @@ pub async fn remove_member(conn: &mut PgConnection, room: Uuid, user: Uuid) -> s
 
 pub async fn members(conn: &mut PgConnection, room: Uuid) -> sqlx::Result<Vec<Member>> {
     sqlx::query_as(
-        "SELECT m.user_id, p.username, p.display_name, m.seat, m.presence, m.joined_at
+        "SELECT m.user_id, p.username, p.display_name, p.avatar_v, m.seat, m.presence, m.joined_at
          FROM room_members m JOIN profiles p ON p.id = m.user_id
          WHERE m.room_id = $1 ORDER BY COALESCE(m.seat, 99), m.joined_at, m.user_id",
     )
@@ -193,6 +193,18 @@ pub async fn active_rooms(conn: &mut PgConnection) -> sqlx::Result<Vec<(Uuid, Uu
         "SELECT m.room_id, m.user_id FROM room_members m JOIN rooms r ON r.id = m.room_id
          WHERE r.status IN ('lobby','playing') AND m.presence <> 'forfeited'",
     )
+    .fetch_all(conn)
+    .await
+}
+
+/// Rooms the user belongs to that can still have viewers (not closed), newest first.
+pub async fn open_rooms_of(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT r.id FROM room_members m JOIN rooms r ON r.id = m.room_id
+         WHERE m.user_id=$1 AND r.status IN ('lobby','playing','finished')
+         ORDER BY r.updated_at DESC LIMIT 5",
+    )
+    .bind(user)
     .fetch_all(conn)
     .await
 }

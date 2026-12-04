@@ -2,6 +2,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
+    events::{AppEvent, EventBus},
     exceptions::{AppError, AppResult},
     models::Profile,
     repositories::profiles,
@@ -11,27 +12,36 @@ use crate::{
 
 pub struct ProfileService {
     pool: PgPool,
+    bus: EventBus,
 }
 
 impl ProfileService {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, bus: EventBus) -> Self {
+        Self { pool, bus }
     }
 
     /// Create the app profile on first sight of a Kratos identity; refresh traits otherwise.
     pub async fn ensure(&self, identity: &Identity) -> AppResult<Profile> {
         let mut c = self.pool.acquire().await?;
         let email = identity.email.as_deref();
+        // Hot path (every request): nothing to write when the Kratos traits are unchanged.
+        let existing = profiles::find_by_kratos(&mut c, identity.id).await?;
+        if let Some(p) = existing
+            .as_ref()
+            .filter(|p| p.username == identity.username && p.email.as_deref() == email)
+        {
+            return Ok(p.clone());
+        }
         let first = profiles::upsert(&mut c, identity.id, &identity.username, email).await;
         let err = match first {
-            Ok(p) => return Ok(p),
+            Ok(p) => return Ok(self.synced(existing.is_some(), p)),
             Err(e) if profiles::is_unique_violation(&e) => e,
             Err(e) => return Err(e.into()),
         };
         // The username is taken by someone else (usernames are unique case-insensitively).
         // Never fail the login for it: an existing profile keeps its current name; a new one
         // gets a suffix derived from the (unique) identity id.
-        if let Some(existing) = profiles::find_by_kratos(&mut c, identity.id).await? {
+        if let Some(existing) = existing {
             return Ok(existing);
         }
         let short = identity.id.simple().to_string();
@@ -48,6 +58,14 @@ impl ProfileService {
         Err(err.into())
     }
 
+    /// Kratos traits (username/email) changed for a known profile: tell the rooms it sits in.
+    fn synced(&self, changed: bool, p: Profile) -> Profile {
+        if changed {
+            self.bus.publish(AppEvent::ProfileChanged { user_id: p.id });
+        }
+        p
+    }
+
     pub async fn get(&self, id: Uuid) -> AppResult<Profile> {
         let mut c = self.pool.acquire().await?;
         profiles::find(&mut c, id)
@@ -58,6 +76,8 @@ impl ProfileService {
     pub async fn update_display_name(&self, id: Uuid, raw: &str) -> AppResult<Profile> {
         let name = validators::display_name(raw)?;
         let mut c = self.pool.acquire().await?;
-        Ok(profiles::set_display_name(&mut c, id, &name).await?)
+        let p = profiles::set_display_name(&mut c, id, &name).await?;
+        self.bus.publish(AppEvent::ProfileChanged { user_id: id });
+        Ok(p)
     }
 }
