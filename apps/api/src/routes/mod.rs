@@ -13,6 +13,7 @@ use tracing::Level;
 use crate::{
     app::AppState,
     controllers::{avatars, chat, games, health, me, rooms},
+    exceptions::AppError,
     middleware::api_key::require_api_key,
     validators, ws,
 };
@@ -45,7 +46,8 @@ pub fn build(state: AppState) -> Router {
         .route("/ws/ticket", post(ws::issue_ticket))
         .route("/ws", get(ws::upgrade))
         .layer(from_fn_with_state(state.clone(), require_api_key))
-        .layer(DefaultBodyLimit::max(64 * 1024));
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .fallback(|| async { AppError::not_found("route_not_found", "API route not found") });
     Router::new()
         .nest("/api", api)
         // Log method + path only: the query string carries the WebSocket `?ticket=`.

@@ -44,6 +44,13 @@ test('static info pages exist for every status', async ({ request }) => {
   }
 });
 
+test('unknown API route -> JSON 404', async ({ request }) => {
+  const response = await request.get('/api/nope');
+  expect(response.status()).toBe(404);
+  expect(response.headers()['content-type']).toContain('application/json');
+  expect((await response.json()).error.code).toBe('route_not_found');
+});
+
 test('Kratos error page: friendly message + action by error id', async ({ page }) => {
   const errors = watchConsole(page);
   await page.route('**/.ory/self-service/errors**', (route) =>
