@@ -1,0 +1,21 @@
+---
+import '../styles/global.css';
+interface Props { title?: string; description?: string; }
+const { title = 'Casper', description = 'Casper — a pixel-art online gem-trading card game for 2–4 players.' } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#110f1d" />
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title === 'Casper' ? 'Casper' : `${title} · Casper`}</title>
+    <!-- Runtime config (API key etc.) rendered by nginx from env; never part of the bundle. -->
+    <script is:inline src="/casper-config.js"></script>
+  </head>
+  <body class="px-bg-grid">
+    <slot />
+  </body>
+</html>

@@ -1,0 +1,63 @@
+# Casper design system
+
+Pixel-art ("8-bit") UI built from **tokens → primitives → feature components**. Live showcase: `/design-system`
+(`src/pages/design-system.astro`, `src/features/DesignSystemPage.tsx`).
+
+## Rules
+
+1. **Tokens are defined once**, in `src/styles/global.css` (`@theme static { … }` + `:root` z-index vars). Tailwind generates its
+   utilities from them (`bg-surface`, `text-muted`, `gap-3`, `rounded-md`, `shadow-pixel`, `z-modal`, …), the Three.js scene reads the same
+   CSS variables at runtime (`readPalette()` in `src/three/pixel.ts`), and the showcase page renders them. Never hard-code a hex colour, a
+   pixel spacing or a z-index in feature code.
+2. **Feature components compose primitives** (`src/design-system/*`). Layout spacing comes from `Stack` / `Inline` / `Grid` / `Box`
+   props (`gap`, `p`, `px`, `py` on the 4 px scale), not from ad-hoc `mt-*`/`space-y-*` utilities. A few className escapes remain for
+   responsive tweaks (`max-sm:p-1.5`, `min-w-0`, `flex-1`) — they must not introduce new colours or spacing steps.
+3. **Touch targets ≥ 44 px**: `Button` md/lg, `IconButton`, `Input`, `Tabs`, gem buttons all use `min-h-11`/`size-11` (token `--size-touch`).
+   `Button size="sm"` (36 px) exists for dense desktop toolbars only and is not used on the game screen.
+4. **Pixel look**: hard offset shadows (no blur), 2 px borders, tight radii, stepped animations (`steps()`), crisp SVG pixel icons
+   (`shape-rendering: crispEdges`), `Press Start 2P` display font (SIL OFL 1.1, self-hosted via `@fontsource/press-start-2p`; body text is the system
+   sans for legibility). `prefers-reduced-motion` disables animation.
+
+## Tokens (`src/styles/global.css`)
+
+| Group | Variables |
+|---|---|
+| Breakpoints | `--breakpoint-sm/md/lg/xl` (640 / 768 / 1024 / 1280). Mobile-first: unprefixed = phone, `lg:` = desktop sidebar layout |
+| Spacing | `--spacing: 0.25rem` (4 px). Primitives expose `0 1 2 3 4 5 6 8 10 12 16` (`Space` type in `cx.ts`) |
+| Colour – surfaces/text | `--color-bg`, `surface`, `surface-2`, `surface-3`, `line`, `text`, `muted`, `faint` |
+| Colour – brand/status | `primary`, `primary-strong`, `on-primary`, `accent`, `success`, `warning`, `danger`, `info` |
+| Colour – game | `gem-white/blue/green/red/black/gold`, `table`, `table-dark`, `wood` |
+| Radii | `--radius-none/sm/md/lg/full` |
+| Typography | `--font-display` (pixel), `--font-sans`, `--font-mono`; sizes `--text-2xs … --text-3xl` with line heights |
+| Shadows | `--shadow-pixel-sm/pixel/pixel-lg/inset/focus` |
+| Z-index | `--z-base 0, raised 10, sticky 20, banner 40, sheet 50, modal 60, toast 70` → utilities `z-banner`, `z-sheet`, … |
+| Motion / size | `--ease-snap`, `--size-touch (44px)`, `--size-touch-lg` |
+
+## Primitives (`src/design-system`, re-exported from `index.ts`)
+
+| Area | Components |
+|---|---|
+| Layout | `Box`, `Stack`, `Inline`, `Grid`, `Container`, `Divider`, `Spacer`, `VisuallyHidden` |
+| Typography | `Text` (size/tone/weight/pixel/truncate), `Heading` (level 1–4, pixel font) |
+| Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `Input`, `Select`, `Field` (label + hint/error wiring), `Tabs` (roving tabindex) |
+| Surfaces | `Card`, `Panel` (title bar + actions), `EmptyState` |
+| Feedback | `Badge`, `Avatar` (+ presence dot), `Spinner`, `Progress`, `ConnectionBanner`, `ToastProvider`/`useToast` |
+| Overlays | `Modal` (centered / bottom on phones, focus trap, Esc, scroll lock, `dismissible={false}` for mandatory steps), `Sheet` (bottom or right drawer) |
+| Icons | `Icon` (21 hand-drawn 8×8 pixel icons), `GemIcon` (6 token colours from tokens) |
+
+Game-specific compositions (still built from primitives): `src/features/game/parts.tsx` (`GemCounts`, `BonusCounts`, `CostPips`, `MiniCard`,
+`NobleChip`, `PlayerBadge`), `ChatPanel`, `ConnectionStatusBanner`.
+
+## Adding a component
+
+1. Need a new colour/space/radius? Add a token in `global.css` first, show it in `DesignSystemPage`.
+2. Build it from primitives; use static class maps (Tailwind scans source — no string-built class names).
+3. Provide accessible names/roles and ≥ 44 px targets; add a test in `src/design-system/design-system.test.tsx`.
+4. Add it to the showcase page.
+
+## Three.js assets (same visual language)
+
+`src/three/` — low-poly geometry (8-sided token cylinders, thin card boxes), **procedural canvas textures** at tiny resolution
+(cards 48×68, nobles 48×48, tokens 24×24, felt 64×64), `NearestFilter`, no mipmaps, `MeshBasicMaterial` for faces (flat/unlit), flat-shaded
+Lambert for tokens and wood. Positions are snapped to a 1/8-unit grid (`snap()`), animations advance in discrete steps at 12 fps
+(`stepped()`), tokens use one `InstancedMesh` per colour, rendering is on-demand (no idle frames) and pixel ratio is capped at 2.
