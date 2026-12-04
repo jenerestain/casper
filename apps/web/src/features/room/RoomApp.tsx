@@ -121,12 +121,17 @@ function RoomInner() {
     }
   };
 
+  // Leaving via the error screen's "Back to lobby" link must not bounce straight back into this room.
+  useEffect(() => {
+    if (boot === 'error') rememberRoom(null);
+  }, [boot]);
+
   let body;
   if (boot === 'error')
     body = (
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4" data-testid="room-error">
         <div className="w-full max-w-md">
-          <ErrorView view={error ?? viewForError(null)} onRetry={() => location.reload()} />
+          <ErrorView view={error ?? viewForError(null)} onRetry={() => location.reload()} compact />
         </div>
       </div>
     );

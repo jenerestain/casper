@@ -14,6 +14,14 @@ describe.skipIf(!existsSync(edge))('edge error pages', () => {
     expect(html).toContain(`data-retry="${s.autoRetry ?? 0}"`);
     expect(html).toContain('/_edge/error.css');
     expect(html).not.toMatch(/https?:\/\//);
+    // message + actions come from the same catalog entry
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    expect(html).toContain(`<p class="msg">${esc(s.message)}</p>`);
+    for (const a of [s.primary, s.secondary]) {
+      if (!a) continue;
+      expect(html).toContain(a.retry ? `id="retry" class="btn ${a === s.primary ? 'primary' : ''}">${esc(a.label)}</button>` : `href="${esc(a.href!)}">${esc(a.label)}</a>`);
+    }
+    expect(html.includes('id="stop"')).toBe(!!s.autoRetry);
   });
   it('mirrors the colour tokens of global.css', () => {
     const css = readFileSync(resolve(edge, 'error.css'), 'utf8');

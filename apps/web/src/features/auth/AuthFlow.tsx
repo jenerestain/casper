@@ -3,7 +3,7 @@ import { Badge, Button, Card, Container, Heading, Inline, Spinner, Stack, Text }
 import { mailEnabled } from '../../lib/config';
 import { go } from '../../lib/nav';
 import { Logo } from '../Logo';
-import { createFlow, FlowError, getFlow, kratosErrorId, safeReturn, submitFlow, type Flow, type FlowKind } from '../../lib/kratos';
+import { createFlow, FlowError, getFlow, kratosErrorId, safeReturn, sameOriginPath, submitFlow, type Flow, type FlowKind } from '../../lib/kratos';
 import { FlowInputs, FlowMessages, initialValues, nodeLabel, submitNodes, visibleInputs } from './flowUi';
 import { withErrorBoundary } from '../errors/ErrorBoundary';
 
@@ -33,15 +33,7 @@ const LINKS: Partial<Record<AuthKind, { text: string; href: string; label: strin
   recovery: [{ text: 'Remembered it?', href: '/auth/login', label: 'Log in' }],
 };
 
-const pathOf = (raw: string | undefined): string | null => {
-  if (!raw) return null;
-  try {
-    const u = new URL(raw, location.href);
-    return u.origin === location.origin ? `${u.pathname}${u.search}` : null;
-  } catch {
-    return null;
-  }
-};
+const pathOf = (raw: string | undefined): string | null => sameOriginPath(raw, { allowAbsolute: true });
 
 /** Without server-side mail, recovery/verification would wait for a message that never comes: say so instead. */
 function MailUnavailable() {

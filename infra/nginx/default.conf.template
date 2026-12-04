@@ -24,12 +24,15 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 # Page routes get a (generous) per-IP rate limit; hashed build assets are exempt (empty key = unlimited).
 map $uri $casper_page_key { ~^/_astro/ ''; default $binary_remote_addr; }
 limit_req_zone $casper_page_key zone=casper_page:10m rate=20r/s;
-# Maintenance mode: CASPER_MAINTENANCE=1 (recreate nginx) answers every route with 503 + the maintenance page.
-map "" $casper_maintenance { default "${CASPER_MAINTENANCE}"; }
-map $casper_maintenance $casper_503_page { "1" maintenance.html; default 503.html; }
+# Maintenance mode answers every proxied route with 503 + the maintenance page (JSON for /api). Two switches:
+#   - the flag file infra/maintenance/on (mounted at /etc/nginx/casper-flags): toggled by infra/scripts/maintenance.sh,
+#     takes effect on the next request, no nginx restart or reload;
+#   - CASPER_MAINTENANCE=1 in .env (envsubst, needs a recreate of nginx; the value must be exactly 1).
+map "" $casper_maintenance_env { default "${CASPER_MAINTENANCE}"; }
+map $casper_maint $casper_503_page { "1" maintenance.html; default 503.html; }
 # Clients that explicitly ask for JSON get JSON errors (Kratos flow fetches); navigations get the HTML page.
 map $http_accept $casper_wants_json { default 0; ~*application/json 1; }
-map $status $casper_retry_after { 502 10; 503 10; 504 10; default ''; }
+map $status $casper_retry_after { 429 1; 502 10; 503 10; 504 10; default ''; }
 
 # Match the original TCP peer, even after real_ip restores the client address.
 geo $realip_remote_addr $trusted_proxy {
@@ -69,13 +72,21 @@ server {
     limit_req_status 429;
     limit_conn_status 429;
 
+    # A just-stopped container can still resolve (valid=10s) to a dead address: fail fast so the edge page shows.
+    proxy_connect_timeout 3s;
+
+    # $casper_maint = "1" when maintenance is on (flag file or env). Only sets a variable: /healthz and /_edge/ ignore it.
+    set $casper_maint $casper_maintenance_env;
+    if (-f /etc/nginx/casper-flags/on) { set $casper_maint 1; }
+
     # Edge error pages: static, served by *this* nginx (the files are mounted into it), so they still work
     # when web, api or kratos are down. Status codes are preserved (no `=`). Page routes only: /api/* locations
     # override these with JSON (error-api.conf) and /.ory/ picks JSON or HTML by Accept.
+    # 502/504 are answered to *pages* as 503 + the "restarting" page: a CDN in front (Cloudflare) replaces origin
+    # 502/504 bodies with its own page but passes a 503 that carries Retry-After through. /api keeps real 502/504 JSON.
     error_page 429 /_edge/429.html;
-    error_page 502 /_edge/502.html;
+    error_page 502 504 =503 /_edge/503.html;
     error_page 503 /_edge/$casper_503_page;
-    error_page 504 /_edge/504.html;
     include /etc/nginx/casper-error-locations.conf;
 
     set_real_ip_from ${CASPER_TRUSTED_PROXY_CIDR};
@@ -97,7 +108,7 @@ server {
     # The generated pages and their css/js/font (infra/nginx/errors). Not proxied, not rate limited.
     location ^~ /_edge/ {
         root /usr/share/nginx/casper;
-        add_header Cache-Control "no-store" always;
+        add_header Cache-Control "no-store, no-transform" always;
         add_header Retry-After $casper_retry_after always;
         add_header X-Content-Type-Options nosniff always;
         add_header Referrer-Policy same-origin always;
@@ -124,11 +135,14 @@ server {
     # Kratos public API under the same origin => first-party cookies.
     location /.ory/ {
         limit_req zone=casper_auth burst=20 nodelay;
+        # The @auto_* locations re-raise the status for HTML clients so the server-level error_page renders the
+        # branded page; without this nginx answers its stock 502/503 page (no second error_page pass).
+        recursive_error_pages on;
         error_page 429 = @auto_429;
         error_page 502 = @auto_502;
         error_page 503 = @auto_503;
         error_page 504 = @auto_504;
-        if ($casper_maintenance) { return 503; }
+        if ($casper_maint) { return 503; }
         rewrite ^/\.ory/(.*)$ /$1 break;   # strip the prefix (a variable proxy_pass cannot carry a URI)
         proxy_pass $casper_kratos;
         proxy_http_version 1.1;
@@ -212,8 +226,10 @@ server {
 
     # Web app (Astro static build, served by the `web` container).
     location / {
-        limit_req zone=casper_page burst=60 nodelay;
-        if ($casper_maintenance) { return 503; }
+        # burst 120: a phone on carrier-grade NAT shares one IP with many users; real_ip (below) must be configured
+        # correctly behind a proxy, or every visitor shares the proxy's address and this limit.
+        limit_req zone=casper_page burst=120 nodelay;
+        if ($casper_maint) { return 503; }
         proxy_pass $casper_web;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;

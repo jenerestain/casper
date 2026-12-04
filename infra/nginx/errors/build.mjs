@@ -37,7 +37,7 @@ ${ghostSvg(s.mood)}
 <p class="code" data-testid="error-code">${esc(s.code)}</p>
 <h1 id="title" tabindex="-1">${esc(s.title)}</h1>
 <p class="msg">${esc(s.message)}</p>
-${s.autoRetry ? '<p class="status" id="countdown" role="status" aria-live="polite"></p>' : ''}
+${s.autoRetry ? '<p class="sr-only" id="announce" role="status" aria-live="polite"></p>\n<p class="status" id="countdown" aria-hidden="true"></p>\n<button type="button" id="stop" class="link">Stop retrying</button>' : ''}
 <div class="actions">${action(s.primary, 'primary')}${action(s.secondary, '')}</div>
 <details><summary>Details</summary><div class="detail">Reference: <span id="ref">${esc(s.code)}</span></div></details>
 </main>

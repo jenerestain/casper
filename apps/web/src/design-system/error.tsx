@@ -81,6 +81,7 @@ export function ErrorState({ code, title, message, mood = 'lost', tone = 'info',
   const titleId = useId();
   const headingRef = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState(autoRetry ?? 0);
+  const [stopped, setStopped] = useState(false);
   const retryRef = useRef(onAutoRetry);
   retryRef.current = onAutoRetry;
 
@@ -89,7 +90,7 @@ export function ErrorState({ code, title, message, mood = 'lost', tone = 'info',
   }, [focusHeading]);
 
   useEffect(() => {
-    if (!autoRetry) return;
+    if (!autoRetry || stopped) return;
     setLeft(autoRetry);
     const t = setInterval(() => {
       setLeft((n) => {
@@ -102,7 +103,7 @@ export function ErrorState({ code, title, message, mood = 'lost', tone = 'info',
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [autoRetry]);
+  }, [autoRetry, stopped]);
 
   const hasDetails = !!(details || reference);
   return (
@@ -122,9 +123,24 @@ export function ErrorState({ code, title, message, mood = 'lost', tone = 'info',
         </Text>
       </Stack>
       {autoRetry ? (
-        <Text size="sm" tone="muted" role="status" aria-live="polite" data-testid="error-countdown">
-          {left > 0 ? `Trying again in ${left}s…` : 'Trying again…'}
-        </Text>
+        <div className="flex flex-col items-center gap-1">
+          {/* Announced once (screen readers); the ticking text is visual only so it does not chatter every second. */}
+          <p className="sr-only" role="status" aria-live="polite" data-testid="error-countdown-announce">
+            {stopped ? 'Automatic retry stopped.' : `Casper will try again automatically in ${autoRetry} seconds.`}
+          </p>
+          {stopped ? (
+            <Text size="sm" tone="muted" data-testid="error-countdown">Automatic retry stopped.</Text>
+          ) : (
+            <>
+              <Text size="sm" tone="muted" aria-hidden data-testid="error-countdown">
+                {left > 0 ? `Trying again in ${left}s…` : 'Trying again…'}
+              </Text>
+              <button type="button" onClick={() => setStopped(true)} className="min-h-11 cursor-pointer px-3 text-xs text-muted underline" data-testid="error-stop-retry">
+                Stop retrying
+              </button>
+            </>
+          )}
+        </div>
       ) : null}
       {primary || secondary ? (
         <div className="flex w-full max-w-sm flex-col gap-3 sm:max-w-none sm:flex-row sm:justify-center">

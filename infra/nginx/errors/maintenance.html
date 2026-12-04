@@ -16,7 +16,9 @@
 <p class="code" data-testid="error-code">MAINTENANCE</p>
 <h1 id="title" tabindex="-1">Back soon</h1>
 <p class="msg">Casper is getting some care and will be right back. This page checks again by itself, so you can leave it open.</p>
-<p class="status" id="countdown" role="status" aria-live="polite"></p>
+<p class="sr-only" id="announce" role="status" aria-live="polite"></p>
+<p class="status" id="countdown" aria-hidden="true"></p>
+<button type="button" id="stop" class="link">Stop retrying</button>
 <div class="actions"><button type="button" id="retry" class="btn primary">Try again</button></div>
 <details><summary>Details</summary><div class="detail">Reference: <span id="ref">MAINTENANCE</span></div></details>
 </main>

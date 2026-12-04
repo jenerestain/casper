@@ -16,7 +16,9 @@
 <p class="code" data-testid="error-code">504</p>
 <h1 id="title" tabindex="-1">That took too long</h1>
 <p class="msg">Casper didn't answer in time. It may be busy or restarting. We'll try again automatically.</p>
-<p class="status" id="countdown" role="status" aria-live="polite"></p>
+<p class="sr-only" id="announce" role="status" aria-live="polite"></p>
+<p class="status" id="countdown" aria-hidden="true"></p>
+<button type="button" id="stop" class="link">Stop retrying</button>
 <div class="actions"><button type="button" id="retry" class="btn primary">Try again</button><a class="btn " href="/">Home</a></div>
 <details><summary>Details</summary><div class="detail">Reference: <span id="ref">504</span></div></details>
 </main>

@@ -64,5 +64,6 @@ export function ErrorPage({ view, errorKey, onRetry }: { view?: ErrorView; error
 
 /** Static route entry (hydrated from the Astro pages): picks the spec by key. */
 export default function ErrorRoute({ code }: { code: string }) {
-  return <ErrorPage errorKey={code} />;
+  // /error/<code> is an info page, not a failed request: it never retries or navigates on its own.
+  return <ErrorPage view={{ ...errorSpec(code), autoRetry: undefined }} />;
 }

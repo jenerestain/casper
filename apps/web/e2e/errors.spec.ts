@@ -3,6 +3,8 @@ import { execSync } from 'node:child_process';
 import { register, shot } from './helpers';
 
 const { defaultBrowserType: _d, ...iphone } = devices['iPhone 13'];
+const DESTRUCTIVE = process.env.CASPER_E2E_DESTRUCTIVE === '1';
+const maintenance = (mode: 'on' | 'off') => execSync(`infra/scripts/maintenance.sh ${mode}`, { cwd: '../..', stdio: 'pipe' });
 const compose = (args: string) => execSync(`docker compose ${args}`, { cwd: '../..', stdio: 'pipe', timeout: 120_000 }).toString();
 
 /** Console errors/page errors, ignoring the browser's own "Failed to load resource" for deliberate 4xx/5xx. */
@@ -72,7 +74,7 @@ test('unknown room -> in-app error state, no console errors', async ({ page, bro
   await page.goto('/room?id=00000000-0000-4000-8000-000000000000');
   const box = page.getByTestId('room-error');
   await expect(box).toBeVisible();
-  await expect(box.getByRole('heading', { level: 1, name: 'Table not found' })).toBeVisible();
+  await expect(box.getByRole('heading', { level: 2, name: 'Table not found' })).toBeVisible();
   await expect(box.getByRole('link', { name: 'Back to lobby' })).toHaveAttribute('href', '/lobby');
   await shot(page, 'error-in-app');
   await box.getByRole('link', { name: 'Back to lobby' }).click();
@@ -91,14 +93,79 @@ test('rate limits: /api -> JSON envelope 429, page route -> HTML 429 page', asyn
   const page429 = pages.find((r) => r.status() === 429);
   expect(page429, 'expected a 429 page').toBeTruthy();
   expect(page429!.headers()['content-type']).toContain('text/html');
+  expect(page429!.headers()['retry-after']).toBe(limited!.headers()['retry-after']);
+  expect(limited!.headers()['retry-after']).toBe('1');
+  expect(limited!.headers()['cache-control']).toContain('no-store');
   expect(await page429!.text()).toContain('Slow down a little');
   await new Promise((r) => setTimeout(r, 4000));
   void browser;
 });
 
-test.describe('stack outages', () => {
+test('return= open-redirect bypasses stay on this origin', async ({ page }) => {
+  for (const ret of ['/\t/evil.test/', '/\n/evil.test/', '/\\evil.test/', '//evil.test/', 'https://evil.test/']) {
+    await page.goto(`/auth/login?return=${encodeURIComponent(ret)}`);
+    await expect(page.getByRole('button', { name: /sign in|log in/i })).toBeVisible();
+    expect(new URL(page.url()).origin).toBe(new URL(test.info().project.use.baseURL ?? 'http://localhost:8088').origin);
+  }
+  // static info pages never navigate by themselves, even with a hostile ?return=
+  await page.goto(`/error/503?return=${encodeURIComponent('/\t/evil.test/')}`);
+  await expect(page.getByTestId('error-countdown')).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  expect(new URL(page.url()).hostname).not.toBe('evil.test');
+});
+
+test.describe('maintenance mode (flag file, nginx is not restarted)', () => {
+  test.afterEach(() => void maintenance('off'));
+  test('every route answers 503; /api and /.ory JSON; /.ory HTML; healthz stays up', async ({ request }) => {
+    maintenance('on');
+    const page = await request.get('/lobby', { failOnStatusCode: false });
+    expect(page.status()).toBe(503);
+    expect(page.headers()['retry-after']).toBe('10');
+    expect(await page.text()).toContain('Back soon');
+    const ory = await request.get('/.ory/sessions/whoami', { headers: { Accept: 'text/html' }, failOnStatusCode: false });
+    expect(ory.status()).toBe(503);
+    expect(ory.headers()['content-type']).toContain('text/html');
+    expect(await ory.text()).toContain('Back soon');
+    const oryJson = await request.get('/.ory/sessions/whoami', { headers: { Accept: 'application/json' }, failOnStatusCode: false });
+    expect(oryJson.status()).toBe(503);
+    expect(oryJson.headers()['content-type']).toContain('application/json');
+    expect(oryJson.headers()['vary']).toContain('Accept');
+    expect(oryJson.headers()['retry-after']).toBe('10');
+    expect((await oryJson.json()).error.code).toBe('service_unavailable');
+    const api = await request.get('/api/health', { failOnStatusCode: false });
+    expect(api.status()).toBe(503);
+    expect(api.headers()['content-type']).toContain('application/json');
+    expect((await request.get('/healthz')).status()).toBe(200);
+    maintenance('off');
+    expect((await request.get('/lobby', { failOnStatusCode: false })).status()).toBe(200);
+  });
+});
+
+test.describe('stack outages (destructive: stops containers)', () => {
+  test.skip(!DESTRUCTIVE, 'set CASPER_E2E_DESTRUCTIVE=1 to stop/start compose services');
   test.afterAll(() => {
-    compose('up -d');
+    if (DESTRUCTIVE) compose('up -d');
+  });
+
+  test('kratos down -> /.ory HTML gets the branded page, JSON clients get JSON', async ({ request }) => {
+    test.setTimeout(120_000);
+    compose('stop kratos');
+    try {
+      const html = await request.get('/.ory/sessions/whoami', { headers: { Accept: 'text/html' }, failOnStatusCode: false, timeout: 30_000 });
+      expect(html.status()).toBe(503);
+      expect(html.headers()['content-type']).toContain('text/html');
+      expect(html.headers()['cache-control']).toBe('no-store, no-transform');
+      expect(await html.text()).toContain('Casper is restarting');
+      const json = await request.get('/.ory/sessions/whoami', { headers: { Accept: 'application/json' }, failOnStatusCode: false, timeout: 30_000 });
+      // 502 (name gone) or 504 (still resolving to the dead address: connect timeout); JSON either way
+      expect([502, 504]).toContain(json.status());
+      expect(json.headers()['content-type']).toContain('application/json');
+      expect(json.headers()['retry-after']).toBe('10');
+      expect(json.headers()['cache-control']).toBe('no-store');
+      expect(['upstream_unavailable', 'upstream_timeout']).toContain((await json.json()).error.code);
+    } finally {
+      compose('start kratos');
+    }
   });
 
   test('api down -> /api/* JSON 502, pages still load; web down -> HTML 502 page that recovers by itself', async ({ page, request }) => {
@@ -107,7 +174,7 @@ test.describe('stack outages', () => {
     // --- api down: API clients get JSON, never HTML
     compose('stop api');
     const health = await request.get('/api/health', { failOnStatusCode: false });
-    expect([502, 503]).toContain(health.status());
+    expect(health.status()).toBe(502);
     expect(health.headers()['content-type']).toContain('application/json');
     expect((await health.json()).error.code).toBeTruthy();
     compose('start api');
@@ -115,9 +182,10 @@ test.describe('stack outages', () => {
     // --- web down: the *edge* nginx serves the self-contained page with the right status
     compose('stop web');
     const res = await page.goto('/lobby');
-    expect([502, 503]).toContain(res?.status());
+    // page routes map 502/504 to 503 (a CDN would replace an origin 502/504 body); /api keeps the real code (above)
+    expect(res?.status()).toBe(503);
     await expect(page.getByRole('heading', { level: 1, name: 'Casper is restarting' })).toBeVisible();
-    await expect(page.getByTestId('error-code')).toHaveText(/50[23]/);
+    await expect(page.getByTestId('error-code')).toHaveText('503');
     await expect(page.locator('#countdown')).toContainText('Trying again in');
     expect(res?.headers()['retry-after']).toBeTruthy();
     // the same page, mobile viewport: no horizontal overflow

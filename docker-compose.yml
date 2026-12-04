@@ -20,7 +20,8 @@ services:
       CASPER_MAIL_ENABLED: ${KRATOS_COURIER_SMTP_URI:+1}
       CASPER_TRUSTED_PROXY_CIDR: ${CASPER_TRUSTED_PROXY_CIDR:-127.0.0.1/32}
       CASPER_TRUSTED_PROXY_CHAIN_CIDRS: ${CASPER_TRUSTED_PROXY_CHAIN_CIDRS:-}
-      # "1" = maintenance mode: every route answers 503 with the maintenance page (JSON for /api). Recreate nginx to toggle.
+      # Optional alternative to the flag file (infra/scripts/maintenance.sh on|off): "1" = maintenance mode. The value must be
+      # exactly 1; changing it needs a recreate of nginx (the flag file does not).
       CASPER_MAINTENANCE: ${CASPER_MAINTENANCE:-0}
       NGINX_ENVSUBST_FILTER: ^CASPER_|^KRATOS_
     volumes:
@@ -30,10 +31,14 @@ services:
       - ./infra/nginx/error-locations.conf:/etc/nginx/casper-error-locations.conf:ro
       - ./infra/nginx/error-api.conf:/etc/nginx/casper-error-api.conf:ro
       - ./infra/nginx/errors:/usr/share/nginx/casper/_edge:ro
+      # Maintenance flag file (`on`), toggled by infra/scripts/maintenance.sh without touching nginx.
+      - ./infra/maintenance:/etc/nginx/casper-flags:ro
     depends_on:
-      api: { condition: service_healthy, restart: true }
-      kratos: { condition: service_healthy, restart: true }
-      web: { condition: service_healthy, restart: true }
+      # service_started, no restart:true: nginx must stay up while api/web/kratos are redeployed so the edge error
+      # pages show instead of a dead port. Upstreams are resolved per request, so it picks new containers up by itself.
+      api: { condition: service_started }
+      kratos: { condition: service_started }
+      web: { condition: service_started }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
       interval: 10s

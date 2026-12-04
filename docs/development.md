@@ -19,6 +19,14 @@ make smoke                     # curl checks through nginx
 - For recovery and verification emails, set `KRATOS_COURIER_SMTP_URI` (and
   `KRATOS_COURIER_FROM`) in `.env`. Without SMTP, "Forgot password" and email
   verification are switched off rather than left to dead-end.
+- Maintenance mode without restarting nginx: `infra/scripts/maintenance.sh on|off|status` (a flag file in
+  `infra/maintenance/`). Every proxied route answers 503 + the maintenance page; `/healthz` stays 200. See
+  [errors](errors.md).
+- Tunnel / Pangolin / load-balancer health checks should target `/healthz` (always 200 from nginx itself), not `/`:
+  during deploys and maintenance `/` is a deliberate 503 and the check would take the whole site offline.
+- Behind a reverse proxy, set `CASPER_TRUSTED_PROXY_CIDR` (and `CASPER_TRUSTED_PROXY_CHAIN_CIDRS` for extra hops)
+  correctly. nginx rate limits are per client IP taken from `X-Forwarded-For` only for trusted peers; if the
+  trust config is wrong every visitor shares the proxy's address and one shared limit (page routes allow a burst of 120).
 - `docker compose down -v` resets everything, including database volumes.
 - Web only: `docker compose up -d --build web` (Astro builds static files that
   nginx serves).

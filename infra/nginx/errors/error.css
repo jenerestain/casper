@@ -39,6 +39,7 @@ h1 { margin: .75rem 0 0; font: 1.1rem/1.5 'Press Start 2P', ui-monospace, monosp
 details { width: 100%; text-align: left; }
 summary { min-height: 2.75rem; padding: .5rem 0; text-align: center; cursor: pointer; color: var(--color-muted); font-size: .75rem; }
 .detail { background: var(--color-bg); border: 2px solid var(--color-line); border-radius: 8px; padding: .75rem; color: var(--color-muted); font: .75rem/1.125rem ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-word; }
+.link { min-height: 2.75rem; padding: 0 .75rem; background: none; border: 0; color: var(--color-muted); font: .75rem/1 ui-sans-serif, system-ui, sans-serif; text-decoration: underline; cursor: pointer; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (min-width: 640px) { .actions { flex-direction: row; justify-content: center; } .btn { width: auto; min-width: 11rem; } .code { font-size: 2.25rem; } h1 { font-size: 1.25rem; } }
 @media (max-height: 480px) and (orientation: landscape) { body { justify-content: flex-start; } .ghost { width: 96px; } .wrap { gap: .75rem; } }

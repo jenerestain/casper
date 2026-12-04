@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorState } from '../../design-system';
 import { ApiError } from '../../lib/api';
 import { ERROR_CATALOG, errorSpec, STATIC_PAGES } from '../../lib/errorCatalog';
+import { safeReturn, sameOriginPath } from '../../lib/kratos';
 import { keyForApiError, kratosErrorView, KRATOS_ERRORS, viewForError } from '../../lib/errorMap';
 import { ghostRects, ghostSvg } from '../../lib/ghostArt';
 import { ErrorBoundary } from './ErrorBoundary';
-import { ErrorPage, ErrorView } from './ErrorScreen';
+import ErrorRoute, { ErrorPage, ErrorView } from './ErrorScreen';
 
 describe('ErrorState', () => {
   it('renders code, a level-1 heading, message and both actions', () => {
@@ -50,6 +51,40 @@ describe('auto retry countdown', () => {
     expect(retry).toHaveBeenCalledOnce();
     act(() => void vi.advanceTimersByTime(5000));
     expect(retry).toHaveBeenCalledOnce();
+  });
+  it('announces once (per-second text is aria-hidden) and can be stopped', () => {
+    const retry = vi.fn();
+    render(<ErrorState code="502" title="x" message="y" autoRetry={3} onAutoRetry={retry} />);
+    expect(screen.getByTestId('error-countdown')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByTestId('error-countdown-announce')).toHaveTextContent('in 3 seconds');
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('error-countdown-announce')).toHaveTextContent('in 3 seconds');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop retrying' }));
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(retry).not.toHaveBeenCalled();
+    expect(screen.getByTestId('error-countdown')).toHaveTextContent('Automatic retry stopped');
+  });
+  it('static /error/<code> routes never auto-retry', () => {
+    render(<ErrorRoute code="503" />);
+    expect(screen.queryByTestId('error-countdown')).toBeNull();
+  });
+});
+
+describe('safeReturn / sameOriginPath', () => {
+  it.each(['/\t/x.com', '/\n/x.com', '/\r/x.com', '/\\x.com', '//x.com', '/ /x.com', '\\\\x.com', 'x.com', 'https://x.com/', 'javascript:alert(1)', decodeURIComponent('/%09/x.com'), decodeURIComponent('/%0a/x.com'), '/\u0000x'])('rejects %j', (raw) => {
+    expect(safeReturn(raw)).toBe('/lobby');
+    expect(sameOriginPath(raw, { allowAbsolute: true })).toBeNull();
+  });
+  it('keeps same-origin relative paths with query and hash', () => {
+    expect(safeReturn('/room?id=1#a')).toBe('/room?id=1#a');
+    expect(safeReturn('/%09/x.com')).toBe('/%09/x.com'); // literal percent-escape: a path, not a stripped control char
+    expect(safeReturn(null, '/x')).toBe('/x');
+  });
+  it('absolute URLs: other origin rejected, same origin accepted only when allowed', () => {
+    expect(sameOriginPath('https://evil.test/a', { allowAbsolute: true })).toBeNull();
+    expect(sameOriginPath(`${location.origin}/auth/login?flow=1#x`, { allowAbsolute: true })).toBe('/auth/login?flow=1#x');
+    expect(safeReturn(`${location.origin}/lobby`)).toBe('/lobby');
+    expect(sameOriginPath(`${location.origin}.evil.test/a`, { allowAbsolute: true })).toBeNull();
   });
 });
 
@@ -123,6 +158,8 @@ describe('kratosErrorView', () => {
     expect(kratosErrorView(body('browser_location_change_required', { details: { redirect_browser_to: '/auth/login?flow=1' } }), 'x').primary.href).toBe('/auth/login?flow=1');
     expect(kratosErrorView(body('browser_location_change_required', { details: { redirect_browser_to: 'https://evil.test/' } }), 'x').primary.href).toBe('/auth/login');
     expect(kratosErrorView(body('browser_location_change_required', { details: { redirect_browser_to: '//evil.test/' } }), 'x').primary.href).toBe('/auth/login');
+    expect(kratosErrorView(body('browser_location_change_required', { details: { redirect_browser_to: '/\t/evil.test/' } }), 'x').primary.href).toBe('/auth/login');
+    expect(kratosErrorView(body('browser_location_change_required', { details: { redirect_browser_to: `${location.origin}/auth/login?flow=2` } }), 'x').primary.href).toBe('/auth/login?flow=2');
   });
   it('uses the generic message for unknown ids and an expiry message for a missing container', () => {
     expect(kratosErrorView(body('totally_new_id'), 'x').title).toBe('Sign-in problem');

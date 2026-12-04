@@ -50,7 +50,7 @@ Game-specific compositions (still built from primitives): `src/features/game/par
 
 ## Error states
 
-One presentation for every failure: `ErrorState` (`design-system/error.tsx`) = pixel ghost (`PixelGhost`, SVG rects, 5 moods) + status code + friendly title + short explanation + primary/secondary action + optional collapsed **Details** (technical text, reference id). It is a section with one heading (`level 1` on pages, `2` when inline), moves focus to the heading on page-level errors, shows a live countdown when `autoRetry` is set, and respects `prefers-reduced-motion`.
+One presentation for every failure: `ErrorState` (`design-system/error.tsx`) = pixel ghost (`PixelGhost`, SVG rects, 5 moods) + status code + friendly title + short explanation + primary/secondary action + optional collapsed **Details** (technical text, reference id). It is a section with one heading (`level 1` on pages, `2` when inline), moves focus to the heading on page-level errors, shows a countdown when `autoRetry` is set (announced once to screen readers, the per-second text is `aria-hidden`, with a "Stop retrying" button), and respects `prefers-reduced-motion`.
 
 - **Copy and actions** live in one place: `src/lib/errorCatalog.ts` (`401 403 404 429 500 502 503 504 offline maintenance` + in-app `room_not_found game_not_found not_a_member room_full unknown`). Add copy there, never inline in a feature.
 - **Mapping**: `lib/errorMap.ts` — `viewForError(e)` (API/thrown errors → screen) and `kratosErrorView(body, id)` (Kratos error ids such as `security_csrf_violation`, `self_service_flow_expired`, `session_expired`, `browser_location_change_required` → friendly message + the right action).

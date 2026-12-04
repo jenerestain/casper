@@ -1,5 +1,6 @@
 // Maps raw failures (API / Kratos / thrown errors) to the friendly error screens in errorCatalog.ts.
 import { ApiError } from './api';
+import { sameOriginPath } from './kratos';
 import { ERROR_CATALOG, errorSpec, type ErrorKey, type ErrorSpec } from './errorCatalog';
 
 export interface ErrorView extends ErrorSpec {
@@ -81,7 +82,8 @@ export function kratosErrorView(body: KratosErrorBody | null, containerId?: stri
   const entry = errId && KRATOS_ERRORS[errId] ? KRATOS_ERRORS[errId]! : !body && !fetchFailed ? KRATOS_GONE : KRATOS_FALLBACK;
   const code = body?.error?.code ? String(body.error.code) : 'AUTH';
   const redirect = body?.error?.details?.redirect_browser_to;
-  const primary = errId === 'browser_location_change_required' && typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') ? { ...entry.primary, href: redirect } : entry.primary;
+  const target = errId === 'browser_location_change_required' ? sameOriginPath(redirect, { allowAbsolute: true }) : null;
+  const primary = target ? { ...entry.primary, href: target } : entry.primary;
   const reason = body?.error?.reason ?? body?.error?.message;
   const details = [errId && `id: ${errId}`, reason && `reason: ${reason}`].filter(Boolean).join('\n') || undefined;
   return { ...errorSpec('unknown'), ...entry, primary, key: 'unknown', code, details, reference: containerId ?? undefined };

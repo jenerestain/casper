@@ -22,3 +22,6 @@ coverage/
 .vscode/
 .DS_Store
 *.log
+
+# maintenance flag (infra/scripts/maintenance.sh)
+infra/maintenance/on

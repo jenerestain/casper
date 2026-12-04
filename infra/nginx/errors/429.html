@@ -16,7 +16,9 @@
 <p class="code" data-testid="error-code">429</p>
 <h1 id="title" tabindex="-1">Slow down a little</h1>
 <p class="msg">You're sending requests faster than the ghosts can read them. Take a breath and try again in a moment.</p>
-<p class="status" id="countdown" role="status" aria-live="polite"></p>
+<p class="sr-only" id="announce" role="status" aria-live="polite"></p>
+<p class="status" id="countdown" aria-hidden="true"></p>
+<button type="button" id="stop" class="link">Stop retrying</button>
 <div class="actions"><button type="button" id="retry" class="btn primary">Try again</button><a class="btn " href="/">Home</a></div>
 <details><summary>Details</summary><div class="detail">Reference: <span id="ref">429</span></div></details>
 </main>

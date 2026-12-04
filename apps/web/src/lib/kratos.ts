@@ -169,10 +169,30 @@ export async function logout(): Promise<void> {
   window.location.assign('/auth/login');
 }
 
+/**
+ * Resolve `raw` to a same-origin `path?query#hash`, or null. Parse-based: browsers strip tab/CR/LF inside URLs
+ * ("/\t/evil.com" navigates to evil.com), so anything with control characters, spaces or backslashes is rejected
+ * up front, and the parsed origin must equal ours. Absolute URLs are only considered with `allowAbsolute`.
+ */
+export function sameOriginPath(raw: unknown, opts: { allowAbsolute?: boolean } = {}): string | null {
+  if (typeof raw !== 'string' || !raw || raw.length > 2048) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(raw)) return null;
+  const relative = raw.startsWith('/') && !raw.startsWith('//');
+  if (!relative && !(opts.allowAbsolute && /^https?:\/\//i.test(raw))) return null;
+  const origin = typeof location !== 'undefined' && location.origin && location.origin !== 'null' ? location.origin : 'http://localhost';
+  try {
+    const u = new URL(raw, origin);
+    if (u.origin !== origin) return null;
+    return `${u.pathname}${u.search}${u.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Only allow same-site relative return paths. */
 export function safeReturn(raw: string | null | undefined, fallback = '/lobby'): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return fallback;
-  return raw;
+  return sameOriginPath(raw) ?? fallback;
 }
 
 export function loginUrl(returnTo?: string): string {
