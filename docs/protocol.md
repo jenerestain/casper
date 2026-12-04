@@ -81,7 +81,7 @@ All responses are JSON objects. 2xx bodies below; errors per §2. `{id}` is a ro
 | `GET /api/me` | – | `{ profile }` | creates profile on first call |
 | `GET /api/me` also returns | – | `{ profile, avatar_token }` | `avatar_token`: read-only capability for `<img>` URLs, see §8 (same field on every `/api/me*` response) |
 | `PATCH /api/me` | `{display_name}` (1–32 chars) | `{ profile, avatar_token }` | own profile only (no id in the path); broadcasts `room.updated` to the caller's rooms |
-| `PUT /api/me/avatar` | raw image bytes (`Content-Type` image/png, image/jpeg or image/webp; ≤ 2 MB) | `{ profile, avatar_token }` | validated by magic bytes (the claimed type is ignored), decoded, centre-cropped, shrunk and posterised to a 64×64 pixel-art PNG, metadata dropped; stored in Postgres; see §8 |
+| `PUT /api/me/avatar` | raw image bytes (`Content-Type` image/png, image/jpeg or image/webp; ≤ 2 MB) | `{ profile, avatar_token }` | validated by magic bytes (the claimed type is ignored), decoded, centre-cropped, shrunk and posterised to a 64×64 pixel-art PNG, metadata dropped; stored in Postgres; images over 2048 px per side or needing >40 MiB to decode are refused (`422 avatar_unreadable`); at most 2 decodes run at once, others get `503 avatar_busy`; see §8 |
 | `POST /api/me/avatar/preset` | `{preset: 1..8}` | `{ profile, avatar_token }` | generated pixel sprite as avatar |
 | `DELETE /api/me/avatar` | – | `{ profile, avatar_token }` | back to initials (`avatar_v` 0) |
 | `GET /api/avatars/{profile_id}?v=<avatar_v>&t=<avatar_token>` | – | `image/png` | **no `X-Api-Key`/cookie** (an `<img>` cannot send headers): authorised by `t`; `ETag`, `If-None-Match` → 304; `Cache-Control: private, max-age=31536000, immutable` when `v` is the current version, `no-cache` otherwise; 404 `avatar_not_found` without a picture |
@@ -102,7 +102,7 @@ Joining/leaving/starting via REST is the **only** way to change membership; WebS
 ### Types
 
 ```ts
-type Profile = { id, username, display_name, avatar_v, email?, created_at }  // email only on /api/me; avatar_v 0 = no picture
+type Profile = { id, username, display_name, avatar_v, avatar_preset, email?, created_at }  // email only on /api/me; avatar_v 0 = no picture; avatar_preset 1..8 when the picture is a preset, else 0
 type RoomSummary = { id, name, host_id, host_name, max_players, player_count, status, created_at }
 type RoomDetail = {
   id, code, name, host_id, max_players,

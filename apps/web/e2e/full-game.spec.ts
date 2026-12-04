@@ -49,8 +49,21 @@ async function act(page: Page): Promise<boolean> {
   const enabled: string[] = [];
   for (const c of COLORS) if (await page.getByTestId(`gem-${c}`).isEnabled()) enabled.push(c);
   if (enabled.length === 0) {
-    await page.getByTestId('pass-button').click();
-    return true;
+    // No gem can be taken (bank empty / at the token limit): reserve a card while a slot is free, else pass.
+    if (target) {
+      await page.getByTestId(`market-card-${target.id}`).evaluate((el) => (el as HTMLElement).click());
+      const reserve = page.getByTestId('reserve-card');
+      if (await reserve.isEnabled().catch(() => false)) {
+        await reserve.click();
+        return true;
+      }
+    }
+    const pass = page.getByTestId('pass-button');
+    if (await pass.isVisible()) {
+      await pass.click();
+      return true;
+    }
+    return false;
   }
   const want = [...new Set(target?.missing ?? [])].filter((c) => enabled.includes(c));
   const picks = [...want, ...enabled.filter((c) => !want.includes(c))].slice(0, Math.min(3, enabled.length));

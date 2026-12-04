@@ -90,6 +90,9 @@ elif grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?KRATOS_DEV_FLAG[[:blank:]]*=[[:
 fi
 export KRATOS_DEV_FLAG=$dev_flag
 
+# Behind a proxy / over https the client IP comes from X-Forwarded-For: refuse unless the trusted proxy is pinned.
+"$stage/infra/scripts/deploy-preflight.sh" .env "$origin"
+
 if [[ ! -d $release ]]; then
   mv -- "$stage" "$release"
 fi
@@ -100,6 +103,12 @@ if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?CASPER_PROXY_NETWORK[[:blank:]]*=
 fi
 "${compose[@]}" up -d --build --wait --wait-timeout 180
 "${compose[@]}" ps --all
+# nginx must actually reach api/web/kratos (it resolves them through Docker DNS); fail loudly otherwise.
+"$release/infra/scripts/verify-stack.sh" "http://$bind:$port" || {
+  echo "Deploy verification FAILED: nginx does not serve the stack. Recent nginx logs:" >&2
+  "${compose[@]}" logs --tail=40 nginx >&2 || true
+  exit 1
+}
 echo "Casper ($revision): $origin"
 REMOTE
 )

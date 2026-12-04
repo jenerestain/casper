@@ -16,8 +16,9 @@ make smoke                     # curl checks through nginx
   the API is at `/api` (needs `X-Api-Key`, see `.env`), and Kratos is at `/.ory/`.
 - Change the bind address or port with `CASPER_BIND_ADDR` or `CASPER_HTTP_PORT`
   in `.env`. Update `CASPER_PUBLIC_URL` to match the browser URL.
-- For recovery and verification emails, set `KRATOS_COURIER_SMTP_URI` in `.env`
-  to your SMTP server. It's optional for local play.
+- For recovery and verification emails, set `KRATOS_COURIER_SMTP_URI` (and
+  `KRATOS_COURIER_FROM`) in `.env`. Without SMTP, "Forgot password" and email
+  verification are switched off rather than left to dead-end.
 - `docker compose down -v` resets everything, including database volumes.
 - Web only: `docker compose up -d --build web` (Astro builds static files that
   nginx serves).
@@ -83,6 +84,19 @@ nginx joins the external network; it also keeps its normal host port binding
 and its connection to the private Casper network. To disconnect the tunnel,
 remove the `CASPER_PROXY_NETWORK` line and redeploy without the overlay.
 
+The first remote deploy creates `.env` but cannot reach the tunnel yet:
+the overlay is only included once `CASPER_PROXY_NETWORK` (and, for HTTPS,
+`CASPER_TRUSTED_PROXY_CIDR`) are in the remote `.env`. With an `https://`
+`CASPER_DEPLOY_PUBLIC_URL` the first run therefore stops at the proxy-trust
+check after writing `.env`; edit it, then deploy again.
+
+After every deploy the script runs `infra/scripts/verify-stack.sh` against
+`http://<bind>:<port>` (through nginx): `/api/health` must answer 200,
+`POST /api/ws/ticket` without credentials must answer 401, and the web and
+Kratos routes must answer 200. A failure prints the nginx log tail and exits
+non-zero. nginx resolves `api`, `web` and `kratos` per request through Docker's
+DNS (10 s cache), so recreating those containers needs no nginx restart.
+
 ### Behind a tunnel / reverse proxy with HTTPS
 
 1. In the deployment `.env`, set `CASPER_PUBLIC_URL=https://game.example.test`
@@ -90,10 +104,15 @@ remove the `CASPER_PROXY_NETWORK` line and redeploy without the overlay.
    Kratos uses that HTTPS origin for browser flows and sends Secure, host-only
    cookies with `SameSite=Lax`. Browser sign-in uses the public origin, even if
    the direct HTTP port is still reachable.
-2. Set `CASPER_TRUSTED_PROXY_CIDR` to the TCP peer that forwards traffic to
+2. Set `CASPER_TRUSTED_PROXY_CIDR` (**required**: `infra/scripts/deploy-preflight.sh`
+   makes the remote deploy refuse when `CASPER_PROXY_NETWORK` is set or the public URL is
+   `https://` and this is unset, `127.0.0.1/32` or a `/0`) to the TCP peer that forwards traffic to
    nginx, preferably its address as a `/32` (IPv4) or `/128` (IPv6).
-   Use a subnet only if it is dedicated to trusted proxies. Update the
-   setting and recreate nginx if a dynamically assigned peer address changes.
+   Trust only a **pinned proxy IP** (give the proxy container a fixed address) or
+   a **dedicated proxy network** that nothing else joins. Do not trust a shared Docker
+   network's subnet: Docker reassigns addresses on shared networks, so the trusted
+   address can silently move to another container (or a neighbour could spoof
+   `X-Forwarded-For`). Update the setting and recreate nginx if the peer address changes.
    nginx uses trusted `X-Forwarded-For` for per-client limits and accepts
    `X-Forwarded-Proto` from the same trusted peer.
    If the immediate proxy appends another trusted proxy's IP (such as a CDN)
@@ -102,6 +121,12 @@ remove the `CASPER_PROXY_NETWORK` line and redeploy without the overlay.
    hops when walking the chain from right to left. Only include proxies that
    validate the forwarded client address; restrict backend access to the
    immediate proxy and intentional private bindings.
+   *Cloudflare ranges in the chain:* Cloudflare appends the connecting client's
+   address as given, and a client can put its own `X-Forwarded-For` in front of
+   it, so trusting Cloudflare's ranges lets a client **spoof the IP that nginx's
+   rate limits and the API's per-IP limits see** (it can dodge or shift
+   those limits). Nothing else depends on that address: it is never used for
+   authentication or authorisation.
 3. For the remote script, set `CASPER_DEPLOY_PUBLIC_URL` to the same origin,
    keep the usual bind address and port settings, and redeploy.
 4. At the TLS terminator, route the public host to Casper over HTTP (for the
