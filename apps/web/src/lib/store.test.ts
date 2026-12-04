@@ -29,10 +29,15 @@ describe('reducer', () => {
     expect(lastChatId(s)).toBe(3);
   });
 
-  it('snapshot replaces the game even if its version is lower (server restart)', () => {
+  it('snapshot never overwrites a newer version of the same game, but replaces a different game', () => {
     let s: ClientState = { ...initialState, room: room(), game: game(10) };
     s = reduce(s, msg('room.snapshot', { room: room(), game: game(2), chat: [], presence: [], resumed_from_seq: 0, you: 'u1' }));
-    expect(s.game!.version).toBe(2);
+    expect(s.game!.version).toBe(10);
+    s = reduce(s, msg('room.snapshot', { room: room(), game: game(12), chat: [], presence: [], resumed_from_seq: 0, you: 'u1' }));
+    expect(s.game!.version).toBe(12);
+    s = reduce(s, msg('room.snapshot', { room: room(), game: game(1, { game_id: 'g2' }), chat: [], presence: [], resumed_from_seq: 0, you: 'u1' }));
+    expect(s.game!.game_id).toBe('g2');
+    expect(s.game!.version).toBe(1);
   });
 
   it('game.state is applied only when version >= current', () => {

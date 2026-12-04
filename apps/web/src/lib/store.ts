@@ -141,7 +141,7 @@ export function reduce(state: ClientState, action: StoreAction): ClientState {
       return {
         ...state,
         room: p.room,
-        game: p.game ? (state.room?.id === p.room.id ? mergeGameForSnapshot(state.game, p.game) : p.game) : null,
+        game: p.game ? (state.room?.id === p.room.id ? mergeGame(state.game, p.game) : p.game) : null,
         chat,
         pendingChat: dropConfirmed(state.pendingChat, p.chat),
         presence,
@@ -182,11 +182,6 @@ export function reduce(state: ClientState, action: StoreAction): ClientState {
     default:
       return state;
   }
-}
-
-/** A snapshot is authoritative (server restart can reset versions), so it always replaces the game. */
-function mergeGameForSnapshot(_current: GameState | null, incoming: GameState): GameState {
-  return incoming;
 }
 
 export type Listener = () => void;

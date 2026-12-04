@@ -41,7 +41,7 @@ export function CostPips({ cost, discount }: { cost: readonly number[]; discount
         if (raw === 0) return null;
         const left = discount ? (discount[i] ?? raw) : raw;
         return (
-          <span key={c} className={cx('inline-flex items-center gap-0.5 rounded-sm border-2 border-bg px-1 text-2xs font-bold', left === 0 ? 'opacity-50' : '')} style={{ background: `var(--color-gem-${c})`, color: c === 'white' ? '#1a1230' : '#fff' }} title={`${gemLabel(c)} ${left}/${raw}`}>
+          <span key={c} className={cx('inline-flex items-center gap-0.5 rounded-sm border-2 border-bg px-1 text-2xs font-bold', c === 'white' ? 'text-on-primary' : 'text-text', left === 0 && 'opacity-50')} style={{ background: `var(--color-gem-${c})` }} title={`${gemLabel(c)} ${left}/${raw}`}>
             {left}
             {discount && left !== raw ? <s className="opacity-60">{raw}</s> : null}
           </span>
@@ -52,20 +52,20 @@ export function CostPips({ cost, discount }: { cost: readonly number[]; discount
 }
 
 /** DOM rendition of a development card (reserved cards, inspect panel). */
-export function MiniCard({ card, hidden, tier, selected, onClick, discount, label, className, disabled }: { card?: Card | null; hidden?: boolean; tier?: number; selected?: boolean; onClick?: () => void; discount?: readonly number[]; label?: string; className?: string; disabled?: boolean }) {
+export function MiniCard({ card, hidden, tier, selected, onClick, discount, label, className, disabled, size = 'md' }: { size?: 'sm' | 'md'; card?: Card | null; hidden?: boolean; tier?: number; selected?: boolean; onClick?: () => void; discount?: readonly number[]; label?: string; className?: string; disabled?: boolean }) {
   const body = (
     <Stack gap={1} className="h-full justify-between">
       {hidden || !card ? (
         <>
           <span className="font-pixel text-2xs text-muted">T{tier ?? '?'}</span>
-          <Icon name="user" size={24} className="self-center text-faint" />
-          <span className="text-2xs text-faint">hidden</span>
+          <Icon name="user" size={size === 'sm' ? 16 : 24} className="self-center text-faint" />
+          {size === 'sm' ? null : <span className="text-2xs text-faint">hidden</span>}
         </>
       ) : (
         <>
           <Inline justify="between" gap={1}>
-            <span className="font-pixel text-sm text-white [text-shadow:1px_1px_0_#07050f]">{card.points || ''}</span>
-            <GemIcon gem={card.bonus} size={20} />
+            <span className="font-pixel text-sm text-text text-outlined">{card.points || ''}</span>
+            <GemIcon gem={card.bonus} size={size === 'sm' ? 16 : 20} />
           </Inline>
           <CostPips cost={card.cost} discount={discount} />
         </>
@@ -73,7 +73,8 @@ export function MiniCard({ card, hidden, tier, selected, onClick, discount, labe
     </Stack>
   );
   const cls = cx(
-    'relative block h-[5.5rem] w-16 shrink-0 rounded-md border-2 p-1.5 text-left',
+    'relative block shrink-0 rounded-md border-2 text-left',
+    size === 'sm' ? 'h-16 w-12 p-1' : 'h-22 w-16 p-1.5',
     hidden || !card ? 'border-line bg-surface-3' : 'border-bg bg-surface-2',
     selected && 'outline-2 outline-offset-2 outline-accent',
     className,

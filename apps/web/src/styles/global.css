@@ -118,6 +118,7 @@
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
+@utility text-outlined { text-shadow: 1px 1px 0 var(--color-bg); }
 @utility safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
 @utility safe-top { padding-top: env(safe-area-inset-top); }
 

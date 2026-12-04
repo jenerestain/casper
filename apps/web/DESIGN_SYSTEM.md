@@ -39,14 +39,14 @@ Pixel-art ("8-bit") UI built from **tokens → primitives → feature components
 |---|---|
 | Layout | `Box`, `Stack`, `Inline`, `Grid`, `Container`, `Divider`, `Spacer`, `VisuallyHidden` |
 | Typography | `Text` (size/tone/weight/pixel/truncate), `Heading` (level 1–4, pixel font) |
-| Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `Input`, `Select`, `Field` (label + hint/error wiring), `Tabs` (roving tabindex) |
-| Surfaces | `Card`, `Panel` (title bar + actions), `EmptyState` |
+| Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `ToggleTile` (pressable tile with selected state + count badge; `StaticTile` for the inert variant), `Input`, `Select`, `Field` (label + hint/error wiring), `Tabs` (roving tabindex) |
+| Surfaces | `Card`, `Panel` (title bar + actions), `EmptyState`, `PlayerCard` (player strip panel) |
 | Feedback | `Badge`, `Avatar` (+ presence dot), `Spinner`, `Progress`, `ConnectionBanner`, `ToastProvider`/`useToast` |
 | Overlays | `Modal` (centered / bottom on phones, focus trap, Esc, scroll lock, `dismissible={false}` for mandatory steps), `Sheet` (bottom or right drawer) |
 | Icons | `Icon` (21 hand-drawn 8×8 pixel icons), `GemIcon` (6 token colours from tokens) |
 
 Game-specific compositions (still built from primitives): `src/features/game/parts.tsx` (`GemCounts`, `BonusCounts`, `CostPips`, `MiniCard`,
-`NobleChip`, `PlayerBadge`), `ChatPanel`, `ConnectionStatusBanner`.
+`NobleChip`, `PlayerBadge`), split screen parts `OpponentStrip`, `ActionDock`, `MyHand`, `GemBar`, `MarketList`, `ChatPanel`, `ConnectionStatusBanner`.
 
 ## Adding a component
 
@@ -58,6 +58,8 @@ Game-specific compositions (still built from primitives): `src/features/game/par
 ## Three.js assets (same visual language)
 
 `src/three/` — low-poly geometry (8-sided token cylinders, thin card boxes), **procedural canvas textures** at tiny resolution
-(cards 48×68, nobles 48×48, tokens 24×24, felt 64×64), `NearestFilter`, no mipmaps, `MeshBasicMaterial` for faces (flat/unlit), flat-shaded
+(cards 64×88 with 3×-scale cost chips, nobles 64×64, tokens 24×24, felt 64×64), `NearestFilter`, no mipmaps, `MeshBasicMaterial` for faces (flat/unlit), flat-shaded
 Lambert for tokens and wood. Positions are snapped to a 1/8-unit grid (`snap()`), animations advance in discrete steps at 12 fps
 (`stepped()`), tokens use one `InstancedMesh` per colour, rendering is on-demand (no idle frames) and pixel ratio is capped at 2.
+
+Phone legibility: on portrait screens the board camera is straight top-down and fitted edge to edge (cards ≈ 60 css px wide) and card/noble cost chips are drawn at 3× glyph scale on 64-px-wide textures.

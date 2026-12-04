@@ -61,7 +61,7 @@ export function ChatPanel({ messages, pending, meId, onSend, onRetry, onDismiss,
               return (
                 <Inline key={m.id} gap={2} align="start" className={mine ? 'flex-row-reverse' : undefined} data-testid="chat-message">
                   <Avatar name={m.display_name || m.username} size="sm" />
-                  <Stack gap={0} className={cx('max-w-[78%] rounded-md border-2 px-3 py-2', mine ? 'border-primary/60 bg-primary/15' : 'border-line bg-surface-2')}>
+                  <Stack gap={0} className={cx('max-w-4/5 rounded-md border-2 px-3 py-2', mine ? 'border-primary/60 bg-primary/15' : 'border-line bg-surface-2')}>
                     <Inline gap={2} justify="between">
                       <Text size="2xs" tone="muted" weight="bold" truncate>
                         {m.display_name || m.username}
@@ -79,7 +79,7 @@ export function ChatPanel({ messages, pending, meId, onSend, onRetry, onDismiss,
             })}
             {pending.map((p) => (
               <Inline key={p.client_msg_id} gap={2} align="start" className="flex-row-reverse" data-testid="chat-pending">
-                <Stack gap={0} className={cx('max-w-[78%] rounded-md border-2 border-dashed px-3 py-2 opacity-80', p.failed ? 'border-danger' : 'border-line')}>
+                <Stack gap={0} className={cx('max-w-4/5 rounded-md border-2 border-dashed px-3 py-2 opacity-80', p.failed ? 'border-danger' : 'border-line')}>
                   <Text size="sm" className="whitespace-pre-wrap break-words">
                     {p.body}
                   </Text>

@@ -44,12 +44,14 @@ export type Phase =
   | { type: 'game_over' };
 
 export interface PublicGameState {
-  config: { player_count: number; seed: number; target_score: number };
+  /** Public config only (the RNG seed is never sent; tolerate a full config from older servers). */
+  config: { player_count: number; target_score: number };
   viewer: number | null;
   players: PublicPlayer[];
   bank: Tokens;
   deck_counts: [number, number, number];
-  board: [Card[], Card[], Card[]];
+  /** Face-up cards per tier; `null` marks an empty slot (deck exhausted). */
+  board: [(Card | null)[], (Card | null)[], (Card | null)[]];
   nobles: Noble[];
   current: number;
   phase: Phase;
@@ -132,7 +134,7 @@ export interface GameState {
   game_id: string;
   version: number;
   status: 'playing' | 'finished' | 'abandoned';
-  reason: 'started' | 'action' | 'auto_skip' | 'forfeit' | 'snapshot';
+  reason: 'started' | 'action' | 'auto_skip' | 'timeout_skip' | 'forfeit' | 'snapshot';
   you_seat: number | null;
   turn_seat: number | null;
   seats: string[];

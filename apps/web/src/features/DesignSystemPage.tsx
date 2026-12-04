@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Avatar, Badge, Box, Button, Card, ConnectionBanner, Container, Divider, Field, GemIcon, Grid, Heading, ICON_NAMES, Icon, IconButton, Inline, Input, Modal, Panel, Progress, Select, Sheet, Spinner, Stack, Tabs, Text, ToastProvider, useToast,
+  Avatar, Badge, Box, Button, Card, ConnectionBanner, Container, Divider, Field, GemIcon, Grid, Heading, ICON_NAMES, Icon, IconButton, Inline, Input, Modal, Panel, Progress, Select, Sheet, Spinner, Stack, Tabs, Text, ToastProvider, ToggleTile, PlayerCard, useToast,
 } from '../design-system';
 import { CostPips, GemCounts, MiniCard } from './game/parts';
 import { Logo } from './Logo';
@@ -180,6 +180,11 @@ function Page() {
                 <CostPips cost={sampleCard.cost} />
               </Inline>
             </Panel>
+            <Inline gap={2} wrap>
+              <ToggleTile pressed={false} aria-label="Unselected tile">1</ToggleTile>
+              <ToggleTile pressed badge={2} aria-label="Selected tile">2</ToggleTile>
+              <PlayerCard active>Active player</PlayerCard>
+            </Inline>
             <Card tone="raised"><Text size="sm" tone="muted">The 3D table (cards, tokens, nobles) is built in Three.js with procedural 8-bit textures; its palette is read from the same CSS tokens shown above.</Text></Card>
           </Section>
         </Stack>

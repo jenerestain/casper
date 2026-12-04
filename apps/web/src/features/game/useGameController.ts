@@ -52,7 +52,7 @@ export function useGameController(conn: Connection, game: GameState, onError: (m
     const s = new Set<number>();
     if (!me || !myTurn || phase !== 'main') return s;
     const b = bonuses(me);
-    for (const c of view.board.flat()) if (affordability(c, me.tokens, b).affordable) s.add(c.id);
+    for (const c of view.board.flat()) if (c && affordability(c, me.tokens, b).affordable) s.add(c.id);
     return s;
   }, [me, myTurn, phase, view.board]);
 
@@ -93,7 +93,7 @@ export function useGameController(conn: Connection, game: GameState, onError: (m
       if (!myTurn || phase !== 'main') {
         // not your turn: still allow inspecting a card
         if (t.kind === 'card') {
-          const card = view.board[t.tier - 1]?.find((c) => c.id === t.id);
+          const card = view.board[t.tier - 1]?.find((c) => c?.id === t.id);
           if (card) setSelection((s) => (s.kind === 'card' && s.card.id === card.id ? { kind: 'none' } : { kind: 'card', card, from: 'board' }));
         }
         return;
@@ -103,7 +103,7 @@ export function useGameController(conn: Connection, game: GameState, onError: (m
         return;
       }
       if (t.kind === 'card') {
-        const card = view.board[t.tier - 1]?.find((c) => c.id === t.id);
+        const card = view.board[t.tier - 1]?.find((c) => c?.id === t.id);
         if (card) setSelection((s) => (s.kind === 'card' && s.card.id === card.id ? { kind: 'none' } : { kind: 'card', card, from: 'board' }));
         return;
       }
@@ -129,3 +129,5 @@ export function useGameController(conn: Connection, game: GameState, onError: (m
 export function selectedGems(sel: Selection): Gem[] {
   return sel.kind === 'gems' ? [...new Set(sel.colors)] : [];
 }
+
+export type GameCtl = ReturnType<typeof useGameController>;

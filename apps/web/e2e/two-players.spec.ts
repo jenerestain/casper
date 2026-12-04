@@ -65,7 +65,7 @@ test('two players on separate devices: register, room, chat, turns, offline → 
   if (second === bob) await takeThree(bob); // make it alice's turn so she moves while bob is away
   await waitMyTurn(alice);
   const bobRow = alice.locator('[data-testid^="player-"]').filter({ hasText: bobName });
-  const aliceTokensBefore = await bob.getByTestId('players-strip').locator('li', { hasText: aliceName }).innerText();
+  const aliceTokensBefore = await bob.getByTestId('players-strip').locator('[data-testid^="player-"]', { hasText: aliceName }).innerText();
   await phone.setOffline(true);
   await expect(bob.getByTestId('connection-banner')).toHaveAttribute('data-state', /offline|reconnecting/, { timeout: 20_000 });
   await shot(bob, 'mobile-reconnect-banner');
@@ -79,7 +79,7 @@ test('two players on separate devices: register, room, chat, turns, offline → 
   await expect(bobRow.locator('[data-presence-label]')).toContainText('online', { timeout: 30_000 });
   // bob's resumed state includes alice's move (snapshot applied) => it is his turn and her token count changed
   await waitMyTurn(bob);
-  await expect(bob.getByTestId('players-strip').locator('li', { hasText: aliceName })).not.toHaveText(aliceTokensBefore);
+  await expect(bob.getByTestId('players-strip').locator('[data-testid^="player-"]', { hasText: aliceName })).not.toHaveText(aliceTokensBefore);
   await expect(bob.getByTestId('guidance')).toContainText('Your move');
   await takeTwo(bob, 'black');
 

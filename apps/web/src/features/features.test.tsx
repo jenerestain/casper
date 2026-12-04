@@ -2,7 +2,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatPanel } from './chat/ChatPanel';
 import { DiscardModal, ResultsModal } from './game/dialogs';
-import { emptyTokens } from '../lib/protocol';
+import { emptyTokens, type GameState } from '../lib/protocol';
+import { OpponentStrip } from './game/OpponentStrip';
+import { initialState } from '../lib/store';
 
 // jsdom has no scrollIntoView
 Element.prototype.scrollIntoView = vi.fn();
@@ -65,5 +67,31 @@ describe('ResultsModal', () => {
     expect(screen.getByRole('dialog', { name: 'Victory!' })).toBeInTheDocument();
     rerender(<ResultsModal open rows={rows} abandoned onClose={() => {}} onLobby={() => {}} />);
     expect(screen.getByRole('dialog', { name: 'Game abandoned' })).toBeInTheDocument();
+  });
+});
+
+describe('OpponentStrip', () => {
+  const card = { id: 7, tier: 2 as const, bonus: 'blue' as const, points: 2, cost: [0, 0, 3, 0, 0] as [number, number, number, number, number] };
+  const player = (over = {}) => ({ id: 0, tokens: emptyTokens(), purchased: [], reserved: [], nobles: [], prestige: 0, ...over });
+  const game = {
+    game_id: 'g', version: 3, status: 'playing', reason: 'action', you_seat: 0, turn_seat: 0, seats: ['u1', 'u2', 'u3'], events: [], actor_seat: null, action_id: null, winners: null,
+    view: {
+      players: [player(), player({ id: 1, tokens: { ...emptyTokens(), red: 2, gold: 1 }, reserved: [{ tier: 2, card }, { tier: 3, card: null }] }), player({ id: 2 })],
+    },
+  } as unknown as GameState;
+  const state = { ...initialState, presence: { u3: 'forfeited' as const } };
+
+  it("shows opponents' token colours and reserved cards (face-down ones as backs), greys out forfeited seats", () => {
+    render(<OpponentStrip game={game} state={state} nameOfSeat={(s) => `P${s}`} />);
+    const tokens = screen.getByTestId('tokens-1');
+    expect(tokens.querySelector('[data-testid="gem-count-red"]')).toHaveTextContent('2');
+    expect(tokens.querySelector('[data-testid="gem-count-gold"]')).toHaveTextContent('1');
+    expect(tokens.querySelector('[data-testid="gem-count-blue"]')).toBeNull();
+    const reserved = screen.getByTestId('reserved-1');
+    expect(reserved.children).toHaveLength(2);
+    expect(screen.getByLabelText('Hidden tier 3 reserved card')).toBeInTheDocument();
+    expect(screen.queryByTestId('tokens-0')).toBeNull();
+    expect(screen.getByTestId('player-2')).toHaveAttribute('data-forfeited', 'true');
+    expect(screen.getByTestId('player-2')).toHaveTextContent('forfeited');
   });
 });

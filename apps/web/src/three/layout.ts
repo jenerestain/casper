@@ -39,7 +39,7 @@ export const BOARD_BOUNDS = {
 };
 
 /** Distance a perspective camera must be from the board so it fits `aspect`, at a given pitch. */
-export function fitDistance(aspect: number, fovDeg: number, pitchDeg: number, b = BOARD_BOUNDS): number {
+export function fitDistance(aspect: number, fovDeg: number, pitchDeg: number, b = BOARD_BOUNDS, margin = 1.2): number {
   const w = b.maxX - b.minX;
   const d = b.maxZ - b.minZ;
   const pitch = (pitchDeg * Math.PI) / 180;
@@ -48,7 +48,7 @@ export function fitDistance(aspect: number, fovDeg: number, pitchDeg: number, b 
   const byH = projectedH / (2 * tanV);
   const byW = w / (2 * tanV * aspect);
   // add a little room for perspective foreshortening of the near edge
-  return Math.max(byH, byW) * 1.2;
+  return Math.max(byH, byW) * margin;
 }
 
 /** Where tokens/cards fly to for a seat: me at the bottom edge, opponents along the top. */

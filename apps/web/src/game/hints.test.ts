@@ -61,3 +61,24 @@ describe('misc', () => {
     expect(mustPass({ ...view, bank: T({ red: 1 }) }, me)).toBe(false);
   });
 });
+
+describe('take-three with scarce colours', () => {
+  it('allows 1..available distinct colours when fewer than 3 remain', () => {
+    const two = T({ white: 2, blue: 1 });
+    expect(requiredTakeCount(two)).toBe(2);
+    expect(gemsToAction(['white'], two)).toEqual({ type: 'take_three_different', colors: ['white'] });
+    expect(gemsToAction(['white', 'blue'], two)).toMatchObject({ type: 'take_three_different' });
+    expect(gemsToAction([], two)).toBeNull();
+    const four = T({ white: 2, blue: 1, green: 1, red: 1 });
+    expect(gemsToAction(['white', 'blue'], four)).toBeNull();
+  });
+});
+
+describe('describeEvent', () => {
+  it('renders skipped and forfeited events', async () => {
+    const { describeEvent } = await import('./hints');
+    const name = (n: number) => `P${n}`;
+    expect(describeEvent({ type: 'skipped', player: 1 }, name)).toBe('P1 was skipped');
+    expect(describeEvent({ type: 'forfeited', player: 0 }, name)).toBe('P0 forfeited');
+  });
+});

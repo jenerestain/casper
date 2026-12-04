@@ -56,6 +56,12 @@ export function requiredTakeCount(bank: Tokens): number {
   return Math.min(3, availableColors(bank).length);
 }
 
+/** Allowed distinct-colour counts: exactly 3, or 1..available when fewer than 3 colours remain (matches the server). */
+export function validTakeCount(n: number, bank: Tokens): boolean {
+  const avail = availableColors(bank).length;
+  return avail >= 3 ? n === 3 : n >= 1 && n <= avail;
+}
+
 export type GemPick = Color[];
 
 /**
@@ -80,8 +86,7 @@ export function toggleGem(sel: GemPick, color: Color, bank: Tokens): GemPick {
 /** Convert the gem selection to a wire action, or null when it is incomplete. */
 export function gemsToAction(sel: GemPick, bank: Tokens): Action | null {
   if (sel.length === 2 && sel[0] === sel[1]) return bank[sel[0]!] >= 4 ? { type: 'take_two_same', color: sel[0]! } : null;
-  const need = requiredTakeCount(bank);
-  if (sel.length === 0 || sel.length !== need) return null;
+  if (sel.length === 0 || new Set(sel).size !== sel.length || !validTakeCount(sel.length, bank)) return null;
   return { type: 'take_three_different', colors: [...sel] };
 }
 
@@ -90,7 +95,7 @@ export function gemSelectionHint(sel: GemPick, bank: Tokens): string {
   if (need === 0) return 'The bank has no gems left to take.';
   if (sel.length === 2 && sel[0] === sel[1]) return `Taking two ${sel[0]} gems.`;
   if (sel.length === 0) return need === 3 ? 'Pick 3 different gems — or tap one gem twice to take 2 of the same (pile of 4+).' : `Only ${need} colour${need === 1 ? '' : 's'} left — take ${need === 1 ? 'it' : 'them all'}.`;
-  if (sel.length < need) return `Pick ${need - sel.length} more different gem${need - sel.length === 1 ? '' : 's'}.`;
+  if (!validTakeCount(sel.length, bank)) return `Pick ${need - sel.length} more different gem${need - sel.length === 1 ? '' : 's'}.`;
   return 'Ready — confirm to take these gems.';
 }
 
@@ -98,9 +103,9 @@ export function gemSelectionHint(sel: GemPick, bank: Tokens): string {
 export function mustPass(view: PublicGameState, me: PublicPlayer): boolean {
   if (availableColors(view.bank).length > 0) return false;
   const bonus = bonuses(me);
-  const canBuy = [...view.board.flat(), ...me.reserved.flatMap((r) => (r.card ? [r.card] : []))].some((c) => affordability(c, me.tokens, bonus).affordable);
+  const canBuy = [...view.board.flat().filter((c): c is Card => !!c), ...me.reserved.flatMap((r) => (r.card ? [r.card] : []))].some((c) => affordability(c, me.tokens, bonus).affordable);
   if (canBuy) return false;
-  if (me.reserved.length < RESERVE_LIMIT && (view.board.flat().length > 0 || view.deck_counts.some((n) => n > 0))) return false;
+  if (me.reserved.length < RESERVE_LIMIT && (view.board.flat().some(Boolean) || view.deck_counts.some((n) => n > 0))) return false;
   return true;
 }
 
@@ -127,6 +132,10 @@ export function describeEvent(e: { type: string; [k: string]: unknown }, names: 
       return `${who('player')} was visited by a noble`;
     case 'passed':
       return `${who('player')} passed`;
+    case 'skipped':
+      return `${who('player')} was skipped`;
+    case 'forfeited':
+      return `${who('player')} forfeited`;
     case 'final_round_triggered':
       return `${who('player')} reached the target — final round!`;
     default:

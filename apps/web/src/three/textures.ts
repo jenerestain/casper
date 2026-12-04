@@ -4,8 +4,8 @@ import type { Card, Color, Gem, Noble } from '../lib/protocol';
 import { COLORS } from '../lib/protocol';
 import { GEM_GLYPH, glyph, shade, textWidth, type Palette } from './pixel';
 
-export const CARD_PX = { w: 48, h: 68 };
-const NOBLE_PX = 48;
+export const CARD_PX = { w: 64, h: 88 };
+const NOBLE_PX = 64;
 const TOKEN_PX = 24;
 
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -55,15 +55,18 @@ export function drawGem(ctx: CanvasRenderingContext2D, x: number, y: number, col
   });
 }
 
-function pip(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string) {
-  px(ctx, x, y, 7, 7, '#07050f');
-  px(ctx, x + 1, y + 1, 5, 5, fill);
-  px(ctx, x + 1, y + 1, 2, 2, shade(fill, 0.5));
-}
-
 const BONUS_BG: Record<Color, string> = { white: '#4d4a63', blue: '#23407f', green: '#1d6a40', red: '#7e2432', black: '#2b2740' };
 
-/** Front of a development card: points (top-left), bonus gem (top-right), cost pips (bottom-left). */
+/** Cost chip: a coloured plate with a big (3x scale) digit — sized to stay readable at ~60 css px card width. */
+const CHIP = { w: 15, h: 19 };
+function costChip(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string, n: number, darkText: boolean, w = CHIP.w) {
+  px(ctx, x, y, w, CHIP.h, '#07050f');
+  px(ctx, x + 1, y + 1, w - 2, CHIP.h - 2, fill);
+  px(ctx, x + 1, y + 1, w - 2, 2, shade(fill, 0.4));
+  drawText(ctx, String(n), x + Math.floor((w - 7) / 2), y + 3, 3, darkText ? '#07050f' : '#ffffff', darkText ? shade(fill, 0.5) : '#07050f');
+}
+
+/** Front of a development card: points (top-left), bonus gem (top-right), big cost chips (bottom-left, two columns). */
 export function drawCardFace(card: Card, pal: Palette): HTMLCanvasElement {
   const [c, ctx] = canvas(CARD_PX.w, CARD_PX.h);
   const { w, h } = CARD_PX;
@@ -71,24 +74,25 @@ export function drawCardFace(card: Card, pal: Palette): HTMLCanvasElement {
   px(ctx, 0, 0, w, h, '#07050f');
   px(ctx, 1, 1, w - 2, h - 2, pal.surface);
   // header band in the bonus colour
-  px(ctx, 2, 2, w - 4, 16, tint);
-  px(ctx, 2, 16, w - 4, 2, shade(tint, -0.4));
+  px(ctx, 2, 2, w - 4, 20, tint);
+  px(ctx, 2, 20, w - 4, 2, shade(tint, -0.4));
   // dithered body pattern; density depends on tier
-  for (let y = 19; y < h - 2; y += 2)
+  for (let y = 23; y < h - 2; y += 2)
     for (let x = 2 + ((y / 2) % 2) * 2; x < w - 2; x += card.tier === 1 ? 6 : card.tier === 2 ? 4 : 3) px(ctx, x, y, 1, 1, shade(pal.surface, 0.08));
   // points
-  if (card.points > 0) drawText(ctx, String(card.points), 5, 4, 2, '#ffffff', '#07050f');
+  if (card.points > 0) drawText(ctx, String(card.points), 5, 4, 3, '#ffffff', '#07050f');
   // bonus gem
-  drawGem(ctx, w - 8 * 2 - 4, 3, pal.gems[card.bonus], 2);
-  // cost pips, bottom-left, stacked upwards; only non-zero
-  let row = 0;
+  drawGem(ctx, w - 8 * 2 - 5, 4, pal.gems[card.bonus], 2);
+  // cost chips: bottom-up, three per column; only non-zero
+  let k = 0;
   for (let i = COLORS.length - 1; i >= 0; i--) {
     const n = card.cost[i] ?? 0;
     if (n === 0) continue;
-    const y = h - 5 - 7 - row * 9;
-    pip(ctx, 4, y, pal.gems[COLORS[i]!]);
-    drawText(ctx, String(n), 13, y + 1, 1, '#ffffff', '#07050f');
-    row++;
+    const col = Math.floor(k / 3);
+    const row = k % 3;
+    const color = COLORS[i]!;
+    costChip(ctx, 4 + col * (CHIP.w + 3), h - 4 - CHIP.h - row * (CHIP.h + 2), pal.gems[color], n, color === 'white');
+    k++;
   }
   // tier marker dots, bottom-right
   for (let t = 0; t < card.tier; t++) px(ctx, w - 7 - t * 4, h - 6, 2, 2, pal.primary);
@@ -122,17 +126,14 @@ export function drawNobleFace(noble: Noble, pal: Palette): HTMLCanvasElement {
   px(ctx, 3, 3, NOBLE_PX - 6, NOBLE_PX - 6, '#3a2760');
   // crown
   const crown = ['#.#.#.#', '#######', '#######', '.#####.'];
-  crown.forEach((r, ry) => [...r].forEach((ch, rx) => ch === '#' && px(ctx, 15 + rx * 3, 5 + ry * 3, 3, 3, pal.gems.gold)));
-  drawText(ctx, String(noble.points), 5, 6, 2, '#ffffff', '#07050f');
-  // requirements along the bottom
+  crown.forEach((r, ry) => [...r].forEach((ch, rx) => ch === '#' && px(ctx, 25 + rx * 2, 6 + ry * 2, 2, 2, pal.gems.gold)));
+  drawText(ctx, String(noble.points), 6, 6, 3, '#ffffff', '#07050f');
+  // requirement chips along the bottom
   const reqs = COLORS.map((col, i) => [col, noble.requirement[i] ?? 0] as const).filter(([, n]) => n > 0);
-  const slot = 12;
-  const x0 = Math.round((NOBLE_PX - reqs.length * slot) / 2) + 2;
-  reqs.forEach(([col, n], i) => {
-    const x = x0 + i * slot;
-    pip(ctx, x, 28, pal.gems[col]);
-    drawText(ctx, String(n), x + 2, 37, 1, '#ffffff', '#07050f');
-  });
+  const cw = 13;
+  const gap = 2;
+  const x0 = Math.round((NOBLE_PX - (reqs.length * cw + (reqs.length - 1) * gap)) / 2);
+  reqs.forEach(([col, n], i) => costChip(ctx, x0 + i * (cw + gap), NOBLE_PX - 6 - CHIP.h, pal.gems[col], n, col === 'white', cw));
   return c;
 }
 

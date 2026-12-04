@@ -230,11 +230,14 @@ export class BoardScene {
     this.renderer.setPixelRatio(Math.min(2, Math.max(1, Math.round(dpr))));
     this.renderer.setSize(this.w, this.h, false);
     this.camera.aspect = this.w / this.h;
-    // a more top-down camera on tall/narrow screens keeps the 5-column board readable
-    this.pitch = this.camera.aspect < 0.9 ? 66 : 58;
-    const dist = fitDistance(this.camera.aspect, this.camera.fov, this.pitch);
+    // Portrait phones: straight top-down view fitted edge to edge so each card is ~60 css px wide (cost chips stay legible).
+    const topDown = this.w < 640;
+    this.pitch = topDown ? 90 : 58;
+    const bounds = topDown ? { ...BOARD_BOUNDS, minX: BOARD_BOUNDS.minX + 0.15, maxX: BOARD_BOUNDS.maxX - 0.15 } : BOARD_BOUNDS;
+    const dist = fitDistance(this.camera.aspect, this.camera.fov, this.pitch, bounds, topDown ? 1.02 : 1.2);
     const p = (this.pitch * Math.PI) / 180;
     const cz = (BOARD_BOUNDS.minZ + BOARD_BOUNDS.maxZ) / 2;
+    this.camera.up.set(0, topDown ? 0 : 1, topDown ? -1 : 0);
     this.camera.position.set(0, Math.sin(p) * dist, cz + Math.cos(p) * dist);
     this.camera.lookAt(0, 0, cz);
     this.camera.updateProjectionMatrix();
@@ -308,6 +311,7 @@ export class BoardScene {
     const seen = new Set<number>();
     for (const tier of [1, 2, 3] as const) {
       (input.view.board[tier - 1] ?? []).forEach((card, slot) => {
+        if (!card) return; // empty slot
         seen.add(card.id);
         const p = cardPos(tier, slot);
         let obj = this.cards.get(card.id);

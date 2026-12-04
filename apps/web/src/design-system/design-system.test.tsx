@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  Badge, Button, ConnectionBanner, Field, GemIcon, IconButton, Inline, Input, Modal, Stack, Tabs, Text, ToastProvider, useToast, Heading, Sheet, Avatar, Progress, avatarColor,
+  Badge, Button, ConnectionBanner, Field, GemIcon, IconButton, Inline, Input, Modal, Stack, Tabs, Text, ToastProvider, useToast, Heading, Sheet, Avatar, Progress, avatarColor, ToggleTile, PlayerCard,
 } from './index';
 
 describe('layout primitives', () => {
@@ -167,5 +167,22 @@ describe('small primitives', () => {
     expect(document.querySelector('[data-presence="online"]')).not.toBeNull();
     expect(screen.getByRole('progressbar', { name: 'p' })).toHaveAttribute('aria-valuenow', '50');
     expect(avatarColor('Ada')).toBe(avatarColor('Ada'));
+  });
+});
+
+describe('ToggleTile / PlayerCard', () => {
+  it('ToggleTile exposes pressed state, a count badge and a 44px target', () => {
+    const onClick = vi.fn();
+    render(<ToggleTile pressed badge={2} onClick={onClick} aria-label="Blue">B</ToggleTile>);
+    const b = screen.getByRole('button', { name: 'Blue' });
+    expect(b.getAttribute('aria-pressed')).toBe('true');
+    expect(b.className).toContain('min-h-12');
+    expect(b.textContent).toContain('2');
+    fireEvent.click(b);
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+  it('PlayerCard highlights the active player', () => {
+    render(<PlayerCard active data-testid="pc">x</PlayerCard>);
+    expect(screen.getByTestId('pc').className).toContain('border-accent');
   });
 });

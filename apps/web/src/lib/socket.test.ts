@@ -27,9 +27,9 @@ class FakeWS implements WebSocketLike {
   recv(type: string, payload: unknown = {}, seq = 0) {
     this.onmessage?.({ data: JSON.stringify({ v: 1, type, seq, payload }) });
   }
-  drop() {
+  drop(code = 1006) {
     this.readyState = 3;
-    this.onclose?.({ code: 1006 });
+    this.onclose?.({ code });
   }
   types() {
     return this.sent.map((s) => s.type);
@@ -268,5 +268,39 @@ describe('CasperSocket', () => {
     expect(s.getStatus()).toMatchObject({ phase: 'fatal', fatal: 'unauthorized' });
     vi.advanceTimersByTime(60_000);
     expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('backs off at least 5 s after a 1008 close, but reconnects promptly after 1012/1013', async () => {
+    const { s } = make();
+    const ws1 = await connectRoom(s);
+    ws1.drop(1012);
+    vi.advanceTimersByTime(500);
+    expect(FakeWS.instances).toHaveLength(2);
+    const ws2 = last();
+    ws2.open();
+    ws2.recv('welcome', welcome);
+    ws2.recv('room.snapshot', snapshot(6), 6);
+    ws2.drop(1008);
+    vi.advanceTimersByTime(4999);
+    expect(FakeWS.instances).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(FakeWS.instances).toHaveLength(3);
+    const ws3 = last();
+    ws3.open();
+    ws3.recv('welcome', welcome);
+    ws3.recv('room.snapshot', snapshot(7), 7);
+    ws3.drop(1013);
+    vi.advanceTimersByTime(500);
+    expect(FakeWS.instances).toHaveLength(4);
+  });
+
+  it('treats error session_invalid as an auth failure (no reconnect)', async () => {
+    const { s } = make();
+    const ws = await connectRoom(s);
+    ws.recv('error', { reply_to: 1, code: 'session_invalid', message: 'revoked' });
+    ws.drop(1008);
+    expect(s.getStatus()).toMatchObject({ phase: 'fatal', fatal: 'unauthorized' });
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWS.instances).toHaveLength(1);
   });
 });

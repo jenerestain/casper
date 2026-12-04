@@ -74,6 +74,9 @@ export class ActionRejected extends Error {
   }
 }
 
+/** Minimum reconnect delay after a 1008 close (rate limited / session revoked). */
+const RATE_LIMIT_BACKOFF_MS = 5000;
+
 /** Errors after which retrying the same request can never succeed. */
 const TERMINAL_CODES = new Set([
   'not_your_turn',
@@ -252,9 +255,9 @@ export class CasperSocket {
     ws.onerror = () => {
       /* followed by onclose */
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws !== ws) return;
-      this.handleClosed();
+      this.handleClosed(ev?.code);
     };
   }
 
@@ -276,7 +279,7 @@ export class CasperSocket {
     }
   }
 
-  private handleClosed(): void {
+  private handleClosed(code?: number): void {
     const hadWelcome = this.welcomed;
     this.detach(false);
     if (!this.started) return;
@@ -297,13 +300,14 @@ export class CasperSocket {
         });
       }
     }
-    this.scheduleRetry();
+    // 1008 = rate limit / revoked session: back off harder. 1012 (resync) and 1013 (too slow) reconnect normally.
+    this.scheduleRetry(code === 1008 ? RATE_LIMIT_BACKOFF_MS : 0);
   }
 
-  private scheduleRetry(): void {
+  private scheduleRetry(minDelayMs = 0): void {
     if (!this.started || this.status.phase === 'fatal') return;
     const attempt = this.status.attempt;
-    const delay = backoffDelay(attempt, this.opts.random ?? Math.random);
+    const delay = Math.max(minDelayMs, backoffDelay(attempt, this.opts.random ?? Math.random));
     const now = (this.opts.now ?? Date.now)();
     this.setStatus({ phase: 'reconnecting', attempt: attempt + 1, retryAt: now + delay });
     this.clearRetry();
@@ -432,6 +436,14 @@ export class CasperSocket {
   }
 
   private onError(p: WsErrorPayload): void {
+    if (p.code === 'session_invalid') {
+      // the server revokes the session and closes with 1008: do not reconnect, ask the user to log in again
+      this.resumeSeqs.delete(p.reply_to);
+      this.resumeInFlight = false;
+      this.clearRetry();
+      this.setStatus({ phase: 'fatal', fatal: 'unauthorized', retryAt: null });
+      return;
+    }
     if (this.resumeSeqs.delete(p.reply_to)) {
       this.resumeInFlight = false;
       return;
