@@ -1,0 +1,249 @@
+//! One task per WebSocket: reader loop + writer task, message handlers.
+
+use axum::extract::ws::{Message, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use super::{
+    hub::ConnId,
+    presence,
+    protocol::{self, PROTOCOL_VERSION, ServerMsg},
+};
+use crate::{
+    app::AppState,
+    exceptions::{AppError, AppResult},
+    models::Profile,
+    services::game_service::AckStatus,
+    validators::{self, ActionPayload, ChatSendPayload, ResumePayload},
+};
+
+pub async fn run(state: AppState, socket: WebSocket, profile: Profile) {
+    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<ServerMsg>();
+    let conn = state.hub.register(profile.id, tx.clone());
+    let heartbeat = state.config.heartbeat_interval;
+    let idle = state.config.idle_timeout;
+
+    let _ = tx.send(ServerMsg::new(
+        "welcome",
+        0,
+        json!({
+            "protocol": PROTOCOL_VERSION,
+            "conn_id": conn,
+            "user": profile,
+            "heartbeat_ms": heartbeat.as_millis() as u64,
+            "idle_timeout_ms": idle.as_millis() as u64,
+            "reconnect_grace_ms": state.config.reconnect_grace.as_millis() as u64,
+            "server_time": chrono::Utc::now(),
+        }),
+    ));
+
+    let writer = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(heartbeat);
+        tick.tick().await;
+        loop {
+            tokio::select! {
+                m = rx.recv() => {
+                    let Some(m) = m else { break };
+                    let Ok(text) = serde_json::to_string(&m) else { continue };
+                    if sink.send(Message::Text(text.into())).await.is_err() { break; }
+                }
+                _ = tick.tick() => {
+                    if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
+                }
+            }
+        }
+        let _ = sink.close().await;
+    });
+
+    loop {
+        let next = tokio::time::timeout(idle, stream.next()).await;
+        let msg = match next {
+            Err(_) => {
+                tracing::debug!(conn, "idle timeout");
+                break;
+            }
+            Ok(None) | Ok(Some(Err(_))) => break,
+            Ok(Some(Ok(m))) => m,
+        };
+        match msg {
+            Message::Text(t) => handle_text(&state, conn, &profile, &tx, t.as_str()).await,
+            Message::Close(_) => break,
+            Message::Binary(_) => {
+                let _ = tx.send(ServerMsg::error(
+                    0,
+                    &AppError::bad_request("bad_envelope", "binary frames are not supported"),
+                ));
+            }
+            Message::Ping(_) | Message::Pong(_) => {}
+        }
+    }
+
+    if let Some((room, user)) = state.hub.unregister(conn) {
+        presence::on_disconnect(&state, room, user);
+    }
+    drop(tx);
+    writer.abort();
+}
+
+async fn handle_text(
+    state: &AppState,
+    conn: ConnId,
+    me: &Profile,
+    tx: &mpsc::UnboundedSender<ServerMsg>,
+    text: &str,
+) {
+    let env = match protocol::parse_client(text) {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = tx.send(ServerMsg::error(0, &e));
+            return;
+        }
+    };
+    let reply_to = env.seq;
+    match dispatch(state, conn, me, tx, env.kind.as_str(), env.seq, env.payload).await {
+        Ok(Some(ack)) => {
+            let _ = tx.send(ServerMsg::ack(reply_to, ack));
+        }
+        Ok(None) => {}
+        Err(e) => {
+            let _ = tx.send(ServerMsg::error(reply_to, &e));
+        }
+    }
+}
+
+fn require_room(state: &AppState, conn: ConnId) -> AppResult<Uuid> {
+    state
+        .hub
+        .conn_room(conn)
+        .ok_or_else(|| AppError::conflict("not_in_room", "Send room.resume first"))
+}
+
+/// Returns `Some(extra)` for an `ack` reply, `None` when the reply was sent directly.
+async fn dispatch(
+    state: &AppState,
+    conn: ConnId,
+    me: &Profile,
+    tx: &mpsc::UnboundedSender<ServerMsg>,
+    kind: &str,
+    _seq: u64,
+    payload: Value,
+) -> AppResult<Option<Value>> {
+    match kind {
+        "ping" => {
+            let _ = tx.send(ServerMsg::new("pong", 0, json!({ "t": payload.get("t").cloned().unwrap_or(Value::Null), "server_time": chrono::Utc::now() })));
+            Ok(None)
+        }
+        "lobby.subscribe" => {
+            state.hub.set_lobby(conn, true);
+            let rooms = state.rooms.list("lobby").await?;
+            let _ = tx.send(ServerMsg::new(
+                "lobby.snapshot",
+                0,
+                json!({ "rooms": rooms }),
+            ));
+            Ok(None)
+        }
+        "lobby.unsubscribe" => {
+            state.hub.set_lobby(conn, false);
+            Ok(Some(json!({ "type": kind })))
+        }
+        "room.resume" => {
+            let p: ResumePayload = validators::payload(payload)?;
+            resume(state, conn, me, tx, p).await?;
+            Ok(None)
+        }
+        "game.action" => {
+            let room = require_room(state, conn)?;
+            let p: ActionPayload = validators::payload(payload)?;
+            let ack = state
+                .games
+                .apply_action(room, me.id, p.action_id, p.action)
+                .await?;
+            Ok(Some(json!({
+                "type": kind,
+                "action_id": p.action_id,
+                "status": match ack.status { AckStatus::Applied => "applied", AckStatus::Duplicate => "duplicate" },
+                "version": ack.version,
+            })))
+        }
+        "game.resign" => {
+            let room = require_room(state, conn)?;
+            state.games.forfeit(room, me.id).await?;
+            Ok(Some(json!({ "type": kind })))
+        }
+        "chat.send" => {
+            let room = require_room(state, conn)?;
+            let p: ChatSendPayload = validators::payload(payload)?;
+            state
+                .chat
+                .post(room, me.id, p.client_msg_id, &p.body)
+                .await?;
+            Ok(Some(
+                json!({ "type": kind, "client_msg_id": p.client_msg_id }),
+            ))
+        }
+        other => Err(AppError::bad_request(
+            "unknown_type",
+            format!("unknown message type '{other}'"),
+        )),
+    }
+}
+
+/// `room.resume`: attach the socket to the room channel and send an authoritative
+/// snapshot (room, game view for this player, missed chat, presence).
+async fn resume(
+    state: &AppState,
+    conn: ConnId,
+    me: &Profile,
+    tx: &mpsc::UnboundedSender<ServerMsg>,
+    p: ResumePayload,
+) -> AppResult<()> {
+    state.rooms.ensure_member(p.room_id, me.id).await?;
+    // Attach first so nothing broadcast while we build the snapshot is lost; payloads are idempotent.
+    let (prev_offline, newly_online) = state.hub.attach_room(conn, p.room_id);
+    if let Some((room, user)) = prev_offline {
+        presence::on_disconnect(state, room, user);
+    }
+    if newly_online {
+        presence::on_connect(state, p.room_id, me.id).await;
+    }
+    let seq = state.hub.seq(p.room_id);
+    let detail = state.rooms.detail_for(p.room_id, me.id).await?;
+    let game = state
+        .games
+        .current(p.room_id)
+        .await?
+        .map(|u| u.payload_for(state.games.engine().as_ref(), me.id));
+    let chat = state.chat.catch_up(p.room_id, p.last_chat_id).await?;
+    let online = state.hub.online_users(p.room_id);
+    let presence_list: Vec<Value> = detail
+        .members
+        .iter()
+        .map(|m| {
+            let st = if online.contains(&m.user_id) {
+                "connected"
+            } else if m.presence == "present" {
+                "disconnected"
+            } else {
+                m.presence.as_str()
+            };
+            json!({ "user_id": m.user_id, "state": st })
+        })
+        .collect();
+    let _ = tx.send(ServerMsg::new(
+        "room.snapshot",
+        seq,
+        json!({
+            "room": detail,
+            "game": game,
+            "chat": chat,
+            "presence": presence_list,
+            "resumed_from_seq": p.last_seq,
+            "you": me.id,
+        }),
+    ));
+    Ok(())
+}

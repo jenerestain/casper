@@ -1,0 +1,47 @@
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::models::Profile;
+
+const COLS: &str = "id, kratos_identity_id, username, email, display_name, created_at";
+
+pub async fn upsert(
+    conn: &mut PgConnection,
+    kratos_id: Uuid,
+    username: &str,
+    email: Option<&str>,
+) -> sqlx::Result<Profile> {
+    sqlx::query_as(&format!(
+        "INSERT INTO profiles (kratos_identity_id, username, email, display_name)
+         VALUES ($1, $2, $3, $2)
+         ON CONFLICT (kratos_identity_id) DO UPDATE
+           SET username = EXCLUDED.username, email = EXCLUDED.email, updated_at = now()
+         RETURNING {COLS}"
+    ))
+    .bind(kratos_id)
+    .bind(username)
+    .bind(email)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn find(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<Option<Profile>> {
+    sqlx::query_as(&format!("SELECT {COLS} FROM profiles WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+}
+
+pub async fn set_display_name(
+    conn: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+) -> sqlx::Result<Profile> {
+    sqlx::query_as(&format!(
+        "UPDATE profiles SET display_name = $2, updated_at = now() WHERE id = $1 RETURNING {COLS}"
+    ))
+    .bind(id)
+    .bind(name)
+    .fetch_one(conn)
+    .await
+}
