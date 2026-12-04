@@ -101,7 +101,7 @@ type Member = { user_id, username, display_name, seat: number|null, presence: 'p
 type ChatMessage = { id: number, room_id, user_id, username, display_name, body, client_msg_id: string|null, created_at }
 ```
 
-`RoomDetail.members[].presence` is the *persisted* seat state (`present`, `away` = auto-played, `forfeited`). Live connectivity is the WS `presence` event.
+`RoomDetail.members[].presence` is the *persisted* seat state (`present`, `away` = turns skipped, `forfeited`). Live connectivity is the WS `presence` event.
 
 ## 4. WebSocket `/api/ws`
 
@@ -155,17 +155,17 @@ type ChatMessage = { id: number, room_id, user_id, username, display_name, body,
 | `game.state` | room seq | `GameState` (per recipient) |
 | `chat.message` | room seq | `{message: ChatMessage}` |
 
-`presence.state`: `connected` · `disconnected` (grace running, `grace_ms` = time before seat is marked away) · `away` (grace over; turns are auto-played) · `forfeited`.
+`presence.state`: `connected` · `disconnected` (grace running, `grace_ms` = time before seat is marked away) · `away` (grace over; turns are skipped) · `forfeited`.
 In `room.snapshot.presence` the `state` is derived: `connected` if a socket is attached, else `disconnected`/`away`/`forfeited`.
 
 ```ts
 type GameState = {
   game_id, version: number,              // number of log entries; strictly increases
   status: 'playing'|'finished'|'abandoned',
-  reason: 'started'|'action'|'auto_skip'|'forfeit'|'snapshot',
-  you_seat: number|null, turn_seat: number|null,   // turn_seat null when over
+  reason: 'started'|'action'|'auto_skip'|'timeout_skip'|'forfeit'|'snapshot',
+  you_seat: number|null, turn_seat: number|null,   // turn_seat null when over; you_seat null = spectator view
   seats: string[],                       // user id per seat index
-  view: PublicGameState,                 // casper-rules public_view for *you* (no deck order, others' hidden reserves redacted)
+  view: PublicGameState,                 // casper-rules public_view for *you* (no deck order, no seed, others' hidden reserves redacted)
   events: object[],                      // casper-rules Events produced by this transition, redacted for you
   actor_seat: number|null, action_id: string|null,
   winners: string[]|null                 // user ids once over (several = shared win)
@@ -196,13 +196,28 @@ Server side: on socket close the server broadcasts `presence disconnected` (with
 
 ## 5. Disconnect policy (stall prevention)
 
-Timers (env `RECONNECT_GRACE_SECS`=60, `ABANDON_AFTER_SECS`=600, measured from the disconnect):
+Timers (env `RECONNECT_GRACE_SECS`=180, `ABANDON_AFTER_SECS`=900, measured from the disconnect; optional `TURN_TIMEOUT_SECS`, default 0 = off):
 
 | Phase | Lobby | Game in progress |
 |---|---|---|
 | 0 – `grace_ms` | seat kept | seat kept, game waits for them |
-| after grace | member removed from the room (host passes on) | seat `away`: whenever it is their turn the engine plays the first legal action for them (`pass`/take tokens/discard/first noble) so the table keeps moving; `game.state.reason = "auto_skip"` |
-| after abandon | – | seat `forfeited`; one player left ⇒ they win (`status finished`), none left ⇒ `abandoned` |
+| after grace | member removed from the room (host passes on) | seat `away`: whenever it is their turn the turn is **skipped** (`casper_rules::skip_turn`): the turn ends and tokens/cards are **not** changed, except that a pending discard returns the excess (colors first, gold last) and a pending noble choice takes the first noble. `game.state.reason = "auto_skip"`, event `skipped` |
+| after abandon | – | seat `forfeited` (`casper_rules::forfeit`): its tokens go back to the bank, its reserved cards are **removed from the game** (face-down ones are never revealed), purchased cards/nobles stay on the table for display. The seat is skipped in the turn order for the rest of the game and can never win; a final round still completes among the remaining seats. One seat left ⇒ the game ends at once and they win (`status finished`); none left ⇒ `abandoned`. `reason = "forfeit"`, event `forfeited` |
 
-Reconnecting (any socket attached via `room.resume`) while `away` makes the seat `present` again immediately; `forfeited` is final. Server restart: every member of every open room is treated as freshly disconnected (timers restart), game state is restored from Postgres.
-A connected-but-idle player is not timed out (no turn clock in v1).
+A skip is not a pass: it does not count towards the "everybody passed" stalemate.
+`TURN_TIMEOUT_SECS` > 0 also skips a **connected but idle** seat that has not moved that many seconds after its turn began (same skip; `reason = "timeout_skip"`), so nobody can hold the table hostage. The timer is armed per game version and re-armed after a server restart.
+
+Reconnecting (any socket attached via `room.resume`) while `away` makes the seat `present` again immediately; `forfeited` is final. A forfeited player may join or create another room. Server restart: every member of every open room is treated as freshly disconnected (timers restart), game state is restored from Postgres.
+
+## 6. Limits and connection drops
+
+* **Rate limits** (per connection): 5 messages/s sustained (burst 10); `chat.send` 1/s sustained (burst 5). Exceeding either closes the socket with code **1008**. nginx allows 20 concurrent `/api/ws` connections per client IP (extra upgrades get HTTP 429). Treat 1008 like any drop, but back off (do not hammer).
+* **Slow consumer**: each socket has a bounded outbound queue (256 messages); if the client cannot drain it the server closes with **1013**.
+* **Resync**: if the server's internal event bus ever overflows it closes *all* sockets with **1012**; reconnect + `room.resume` rebuilds everything from a snapshot (the normal reconnect path, §4.5).
+* **Session check**: every `room.resume` re-validates the Kratos session; a revoked/expired session gets `error {code: "session_invalid"}` and the socket is closed with **1008** (re-login).
+
+## 7. Wire notes
+
+* `game.state.view.config` is `{player_count, target_score}` only. The shuffle `seed` (which reproduces the deck order) is never sent.
+* `view.players[].reserved[]` = `{tier, card: Card|null}` (`null` = hidden from you).
+* **Not changed (planned):** when a deck runs out and a face-up card is taken, `view.board[tier]` currently shrinks and later cards shift left. Keeping empty slots in place would mean `board` entries become `Card|null`; that needs a coordinated frontend change and is deferred.

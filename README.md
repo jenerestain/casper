@@ -15,9 +15,23 @@ make smoke                     # curl checks through nginx
 * Change the bind address/port in `.env` (`CASPER_BIND_ADDR`, `CASPER_HTTP_PORT`), e.g. to a Tailscale IP.
 * Optional mail catcher: `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile mail up -d` (UI on 127.0.0.1:4436).
 * Reset everything: `docker compose down -v`.
-* **Playing from a phone / another device:** set `CASPER_BIND_ADDR=0.0.0.0` (or your Tailscale IP) and `CASPER_PUBLIC_URL=http://<that-address>:8088` in `.env`
-  (the API's `ALLOWED_ORIGINS` and Kratos use it), then `docker compose up -d --build`. Open that same URL on every device.
+* **Playing from a phone / another device:** see [Play from your phone / remote](#play-from-your-phone--remote).
 * Web only: `docker compose up -d --build web` (multi-stage image: Astro build → nginx static server).
+
+## Play from your phone / remote
+
+Three settings in `.env` decide whether another device can log in and connect; the API prints the effective
+WebSocket origin allow-list at startup (`docker compose logs api | grep -i origin`).
+
+| Setting | What to put there |
+|---|---|
+| `CASPER_BIND_ADDR` | Address nginx listens on. `127.0.0.1` = this machine only; `0.0.0.0` = every interface; or your Tailscale IP (best: reachable only over the tailnet). |
+| `CASPER_PUBLIC_URL` | The **exact origin** you type in the browser: scheme + host + port, no path, no trailing slash, e.g. `http://100.86.222.86:18088`. The API only accepts WebSocket upgrades whose `Origin` equals it, and Kratos builds its redirects and cookie scope from it. `localhost` vs `127.0.0.1` vs a LAN IP are different origins: a mismatch shows up as the socket failing with `403 origin_not_allowed` or login redirecting to the wrong host. |
+| `KRATOS_DEV_FLAG` | Over plain **HTTP** on any host other than `localhost` browsers refuse `Secure` cookies, so login silently does not stick. Set `KRATOS_DEV_FLAG=--dev` for HTTP (Kratos then issues HTTP-compatible cookies; this is the services-2 setup). With **HTTPS** (a TLS terminator in front, `CASPER_PUBLIC_URL=https://…`) leave it empty. |
+
+After changing them: `docker compose up -d --build` (recreates `api`, `kratos`, `nginx`). Open the same URL on every device.
+Tuning the table's patience (all optional, seconds): `RECONNECT_GRACE_SECS` (default 180), `ABANDON_AFTER_SECS` (900, from the disconnect)
+and `TURN_TIMEOUT_SECS` (0 = off), see `docs/protocol.md` §5.
 
 ## Deploy to services-2 (Tailscale development)
 
@@ -39,8 +53,8 @@ server `.env` before redeploying.
 ## Develop / test
 
 ```sh
-make test     # cargo test --workspace incl. WS integration (starts a throwaway Postgres)
-make lint     # clippy -D warnings
+make test     # cargo test --workspace --include-ignored: WS integration against a throwaway Postgres container
+make lint     # cargo fmt --check + clippy -D warnings
 make web-check   # apps/web: typecheck + eslint + vitest + production build
 make e2e         # Playwright (2 browser contexts, one iPhone 13) against the running stack; rebuild web first
 ```

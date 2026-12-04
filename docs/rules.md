@@ -64,13 +64,30 @@ development cards; still tied → shared win (`winners` has several ids).
 * `legal_actions(&GameState, PlayerId) -> Vec<Action>` – includes `Discard…` /
   `ChooseNoble…` in those phases and `[Pass]` when stuck.
 * `public_view(&GameState, Option<PlayerId>) -> PublicGameState` – no deck
-  order (only counts); other players' blind-reserved cards have `card: None`.
+  order (only counts) and **no seed**: `config` is `PublicConfig {player_count,
+  target_score}`; the seed would let anyone reproduce the shuffle; other players' blind-reserved cards have `card: None`.
+* `skip_turn(&mut GameState, PlayerId) -> Result<Vec<Event>, RuleError>` – end the
+  current player's turn on their behalf (absent / idle). Main phase: nothing
+  changes except the turn passing (`Event::Skipped`). Pending `Discard`: the
+  excess is returned to the bank, colors in order first and **gold last**.
+  Pending `ChooseNoble`: the first option is taken. Never counts as a pass.
+* `forfeit(&mut GameState, PlayerId) -> Result<Vec<Event>, RuleError>` – the
+  player leaves for good (`PlayerState::forfeited`): all their tokens return to
+  the bank, their **reserved cards are removed from the game** (never revealed),
+  purchased cards and nobles stay for display. Forfeited seats are skipped in
+  turn order, cannot trigger the final round, are excluded from the stalemate
+  count and **never win**. If it was their turn, the turn passes on. When at most
+  one active player remains the game ends immediately (`Event::GameEnded`): the
+  last player standing wins, nobody if all forfeited. Errors: `AlreadyForfeited`,
+  `GameOver`. Old saved states without the field load (`forfeited` defaults to false).
 * `Event::redact(viewer)` hides which card was blind-reserved from other viewers.
 * `all_cards()`, `all_nobles()` – static data.
 
 Wire format: `Action`, `Event`, `Phase`, `RuleError` are internally tagged
 (`{"type":"take_two_same","color":"red"}`); colors/gems are snake_case strings.
-`GameState` contains secret deck order – never send it to clients.
+`GameState` contains the secret deck order and seed – never send it to clients.
+`Tokens::total()` returns `u32` (cannot overflow on hostile input); a discard is
+checked with `contains` before totals.
 
 ## Deviations / decisions
 

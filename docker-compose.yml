@@ -40,8 +40,9 @@ services:
       API_KEY: ${CASPER_API_KEY:?set CASPER_API_KEY in .env}
       KRATOS_PUBLIC_URL: http://kratos:${KRATOS_PUBLIC_PORT:-4433}
       ALLOWED_ORIGINS: ${CASPER_PUBLIC_URL:-http://localhost:8088}
-      RECONNECT_GRACE_SECS: ${RECONNECT_GRACE_SECS:-60}
-      ABANDON_AFTER_SECS: ${ABANDON_AFTER_SECS:-600}
+      RECONNECT_GRACE_SECS: ${RECONNECT_GRACE_SECS:-180}
+      ABANDON_AFTER_SECS: ${ABANDON_AFTER_SECS:-900}
+      TURN_TIMEOUT_SECS: ${TURN_TIMEOUT_SECS:-0}
       RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
     depends_on:
       postgres-app: { condition: service_healthy }

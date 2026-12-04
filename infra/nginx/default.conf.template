@@ -6,6 +6,8 @@ log_format casper '$remote_addr - [$time_local] "$request_method $uri" $status $
 
 limit_req_zone $binary_remote_addr zone=casper_api:10m rate=30r/s;
 limit_req_zone $binary_remote_addr zone=casper_auth:10m rate=10r/s;
+# Concurrent WebSockets per client IP (a phone + a laptop + a few tabs fit comfortably).
+limit_conn_zone $binary_remote_addr zone=casper_ws:10m;
 
 upstream casper_api   { server api:${CASPER_API_PORT}; keepalive 16; }
 upstream casper_kratos { server kratos:${KRATOS_PUBLIC_PORT}; keepalive 16; }
@@ -20,9 +22,13 @@ server {
     server_tokens off;
     access_log /var/log/nginx/access.log casper;   # overrides the default format that logs the query string
 
+    # Security headers. nginx drops inherited add_header directives in any location that sets its
+    # own, so /casper-config.js repeats them below. `script-src 'unsafe-inline'`: the Astro build
+    # emits two inline island-bootstrap <script>s (no stable hash to pin); everything else is 'self'.
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy same-origin always;
     add_header X-Frame-Options DENY always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; frame-ancestors 'none'" always;
 
     location = /healthz { access_log off; default_type text/plain; return 200 "ok\n"; }
 
@@ -31,6 +37,10 @@ server {
     location = /casper-config.js {
         default_type application/javascript;
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy same-origin always;
+        add_header X-Frame-Options DENY always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; frame-ancestors 'none'" always;
         return 200 "window.__CASPER__={apiBase:'/api',wsPath:'/api/ws',kratosBase:'/.ory',apiKey:'${CASPER_API_KEY}'};\n";
     }
 
@@ -49,6 +59,8 @@ server {
 
     # WebSocket endpoint (long-lived).
     location = /api/ws {
+        limit_conn casper_ws 20;
+        limit_conn_status 429;
         proxy_pass http://casper_api;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
