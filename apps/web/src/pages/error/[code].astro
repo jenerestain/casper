@@ -1,0 +1,14 @@
+---
+import ErrorLayout from '../../layouts/ErrorLayout.astro';
+import ErrorRoute from '../../features/errors/ErrorScreen';
+import { errorSpec, STATIC_PAGES } from '../../lib/errorCatalog';
+
+export function getStaticPaths() {
+  return STATIC_PAGES.map((code) => ({ params: { code } }));
+}
+const { code } = Astro.params;
+const spec = errorSpec(code);
+---
+<ErrorLayout title={spec.title}>
+  <ErrorRoute code={code ?? 'unknown'} client:load />
+</ErrorLayout>

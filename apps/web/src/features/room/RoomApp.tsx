@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Heading, Spinner, Stack, Text, ToastProvider, useToast } from '../../design-system';
+import { Spinner, Stack, Text, ToastProvider, useToast } from '../../design-system';
 import { api, ApiError } from '../../lib/api';
 import { Connection } from '../../lib/connection';
 import { describeError } from '../../lib/errors';
+import { viewForError, type ErrorView as ErrorViewModel } from '../../lib/errorMap';
 import { useClientState } from '../../lib/hooks';
 import { loginUrl } from '../../lib/kratos';
 import { recallRoom, rememberRoom } from '../../lib/storage';
+import { ErrorView } from '../errors/ErrorScreen';
 import { ConnectionStatusBanner } from '../ConnectionStatusBanner';
 import { GameScreen } from '../game/GameScreen';
 import { LobbyRoom } from './LobbyRoom';
+import { withErrorBoundary } from '../errors/ErrorBoundary';
 
-export default function RoomApp() {
+function RoomAppUnguarded() {
   return (
     <ToastProvider>
       <RoomInner />
@@ -28,7 +31,7 @@ function RoomInner() {
   const state = useClientState(conn);
   const toast = useToast();
   const [boot, setBoot] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<ErrorViewModel | null>(null);
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
@@ -60,7 +63,7 @@ function RoomInner() {
           return;
         }
         if (e instanceof ApiError && (e.status === 404 || e.status === 403 || e.status === 409)) rememberRoom(null);
-        setError(describeError(e));
+        setError(viewForError(e));
         setBoot('error');
       }
     })();
@@ -121,11 +124,11 @@ function RoomInner() {
   let body;
   if (boot === 'error')
     body = (
-      <Stack align="center" justify="center" gap={4} className="min-h-0 flex-1 p-6 text-center">
-        <Heading level={2} tone="danger">Can't open the table</Heading>
-        <Text tone="muted">{error}</Text>
-        <Button onClick={leaveToLobby}>Back to lobby</Button>
-      </Stack>
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4" data-testid="room-error">
+        <div className="w-full max-w-md">
+          <ErrorView view={error ?? viewForError(null)} onRetry={() => location.reload()} />
+        </div>
+      </div>
     );
   else if (!room || !state.synced)
     body = (
@@ -145,3 +148,5 @@ function RoomInner() {
     </div>
   );
 }
+
+export default withErrorBoundary('table', RoomAppUnguarded);

@@ -48,6 +48,16 @@ Pixel-art ("8-bit") UI built from **tokens → primitives → feature components
 Game-specific compositions (still built from primitives): `src/features/game/parts.tsx` (`GemCounts`, `BonusCounts`, `CostPips`, `MiniCard`,
 `NobleChip`, `PlayerBadge`), split screen parts `OpponentStrip`, `ActionDock`, `MyHand`, `GemBar`, `MarketList`, `ChatPanel`, `ConnectionStatusBanner`.
 
+## Error states
+
+One presentation for every failure: `ErrorState` (`design-system/error.tsx`) = pixel ghost (`PixelGhost`, SVG rects, 5 moods) + status code + friendly title + short explanation + primary/secondary action + optional collapsed **Details** (technical text, reference id). It is a section with one heading (`level 1` on pages, `2` when inline), moves focus to the heading on page-level errors, shows a live countdown when `autoRetry` is set, and respects `prefers-reduced-motion`.
+
+- **Copy and actions** live in one place: `src/lib/errorCatalog.ts` (`401 403 404 429 500 502 503 504 offline maintenance` + in-app `room_not_found game_not_found not_a_member room_full unknown`). Add copy there, never inline in a feature.
+- **Mapping**: `lib/errorMap.ts` — `viewForError(e)` (API/thrown errors → screen) and `kratosErrorView(body, id)` (Kratos error ids such as `security_csrf_violation`, `self_service_flow_expired`, `session_expired`, `browser_location_change_required` → friendly message + the right action).
+- **Where it shows**: static pages `/404` and `/error/<code>` (Astro `ErrorLayout`, `features/errors/ErrorScreen.tsx`), Kratos `/auth/error`, `ErrorBoundary` around every island (`withErrorBoundary`), and in-app fatal states (room not found / not a member / lobby boot failure) via `<ErrorView compact />`. Transient connection trouble stays in `ConnectionBanner`.
+- **Edge pages** (served by the public nginx even when web/api/kratos are down): `infra/nginx/errors/*.html`, generated from the catalog and ghost art by `node infra/nginx/errors/build.mjs` (re-run after editing the catalog; a vitest fails when they are stale). `error.css` there mirrors the colour tokens (a test compares them with `global.css`). See `docs/errors.md` for the nginx behaviour.
+- The showcase is in `/design-system` → "Error states".
+
 ## Adding a component
 
 1. Need a new colour/space/radius? Add a token in `global.css` first, show it in `DesignSystemPage`.

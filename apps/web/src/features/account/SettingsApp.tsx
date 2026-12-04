@@ -11,8 +11,9 @@ import { Logo } from '../Logo';
 import { AvatarSection } from './AvatarSection';
 import { FlowSection } from './FlowSection';
 import { hasSection, type Outcome, type SectionName } from './settingsFlow';
+import { withErrorBoundary } from '../errors/ErrorBoundary';
 
-export default function SettingsApp() {
+function SettingsAppUnguarded() {
   return (
     <ToastProvider>
       <SettingsInner />
@@ -203,3 +204,5 @@ function DisplayName({ me, onProfile }: { me: Profile; onProfile: (p: Profile) =
     </form>
   );
 }
+
+export default withErrorBoundary('settings', SettingsAppUnguarded);

@@ -20,6 +20,19 @@ const SIZE: Record<ButtonSize, string> = {
   lg: 'min-h-13 px-6 text-base',
 };
 
+/** Button look as a class string, so a real link (`<a>`) can wear it without nesting a button inside it. */
+export function buttonClass({ variant = 'primary', size = 'md', block, className }: { variant?: ButtonVariant; size?: ButtonSize; block?: boolean; className?: string } = {}): string {
+  return cx(
+    'inline-flex select-none items-center justify-center gap-2 rounded-md border-2 font-pixel leading-none shadow-pixel-sm transition-transform no-underline',
+    'active:translate-y-0.5 active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0',
+    '[font-size:0.7rem] sm:[font-size:0.75rem]',
+    VARIANT[variant],
+    SIZE[size],
+    block && 'w-full',
+    className,
+  );
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
@@ -38,15 +51,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={cx(
-        'inline-flex select-none items-center justify-center gap-2 rounded-md border-2 font-pixel leading-none shadow-pixel-sm transition-transform',
-        'active:translate-y-0.5 active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0',
-        '[font-size:0.7rem] sm:[font-size:0.75rem]',
-        VARIANT[variant],
-        SIZE[size],
-        block && 'w-full',
-        className,
-      )}
+      className={buttonClass({ variant, size, block, className })}
       {...rest}
     >
       {loading ? <Spinner size={16} /> : icon ? <Icon name={icon} size={16} /> : null}

@@ -1,0 +1,7 @@
+---
+import ErrorLayout from '../layouts/ErrorLayout.astro';
+import ErrorRoute from '../features/errors/ErrorScreen';
+---
+<ErrorLayout title="Page not found">
+  <ErrorRoute code="404" client:load />
+</ErrorLayout>

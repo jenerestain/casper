@@ -7,10 +7,13 @@ import { describeError } from '../../lib/errors';
 import { useClientState } from '../../lib/hooks';
 import { loginUrl, logout } from '../../lib/kratos';
 import { recallRoom, rememberRoom } from '../../lib/storage';
+import { viewForError, type ErrorView as ErrorViewModel } from '../../lib/errorMap';
+import { ErrorView } from '../errors/ErrorScreen';
 import { ConnectionStatusBanner } from '../ConnectionStatusBanner';
 import { Logo } from '../Logo';
+import { withErrorBoundary } from '../errors/ErrorBoundary';
 
-export default function LobbyApp() {
+function LobbyAppUnguarded() {
   return (
     <ToastProvider>
       <LobbyInner />
@@ -25,6 +28,7 @@ function LobbyInner() {
   const state = useClientState(conn);
   const toast = useToast();
   const [ready, setReady] = useState(false);
+  const [bootError, setBootError] = useState<ErrorViewModel | null>(null);
   const [name, setName] = useState('');
   const [max, setMax] = useState('4');
   const [code, setCode] = useState('');
@@ -55,7 +59,7 @@ function LobbyInner() {
         setReady(true);
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) location.assign(loginUrl('/lobby'));
-        else toast.error(describeError(e));
+        else setBootError(viewForError(e));
       }
     })();
     return () => conn.stop();
@@ -114,7 +118,11 @@ function LobbyInner() {
       </header>
       <main className="flex-1 py-6">
         <Container size="lg">
-          {!ready ? (
+          {bootError ? (
+            <div data-testid="lobby-error">
+              <ErrorView view={bootError} compact />
+            </div>
+          ) : !ready ? (
             <Stack align="center" gap={3} py={12}>
               <Spinner size={32} />
               <Text tone="muted">Loading lobby…</Text>
@@ -186,3 +194,5 @@ function LobbyInner() {
     </div>
   );
 }
+
+export default withErrorBoundary('lobby', LobbyAppUnguarded);

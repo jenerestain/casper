@@ -5,6 +5,7 @@ import { go } from '../../lib/nav';
 import { Logo } from '../Logo';
 import { createFlow, FlowError, getFlow, kratosErrorId, safeReturn, submitFlow, type Flow, type FlowKind } from '../../lib/kratos';
 import { FlowInputs, FlowMessages, initialValues, nodeLabel, submitNodes, visibleInputs } from './flowUi';
+import { withErrorBoundary } from '../errors/ErrorBoundary';
 
 export type AuthKind = Exclude<FlowKind, 'settings'>;
 
@@ -70,7 +71,7 @@ function MailUnavailable() {
   );
 }
 
-export default function AuthFlow({ kind }: { kind: AuthKind }) {
+function AuthFlowUnguarded({ kind }: { kind: AuthKind }) {
   if ((kind === 'recovery' || kind === 'verification') && !mailEnabled()) return <MailUnavailable />;
   return <AuthFlowInner kind={kind} />;
 }
@@ -230,3 +231,5 @@ function AuthFlowInner({ kind }: { kind: AuthKind }) {
     </main>
   );
 }
+
+export default withErrorBoundary('sign-in', AuthFlowUnguarded);

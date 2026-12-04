@@ -11,3 +11,4 @@ export * from './toast';
 export * from './Tabs';
 export * from './tiles';
 export * from './slider';
+export * from './error';

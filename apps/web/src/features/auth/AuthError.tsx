@@ -1,34 +1,39 @@
 import { useEffect, useState } from 'react';
-import { Button, Card, Container, Heading, Stack, Text } from '../../design-system';
-import { Logo } from '../Logo';
+import { Spinner } from '../../design-system';
+import { kratosErrorView, type ErrorView as ErrorViewModel, type KratosErrorBody } from '../../lib/errorMap';
+import { ErrorPage } from '../errors/ErrorScreen';
+import { withErrorBoundary } from '../errors/ErrorBoundary';
 
-export default function AuthError() {
-  const [msg, setMsg] = useState<string>('Something went wrong with the sign-in flow.');
+/** Kratos `/self-service/errors?id=…` rendered with the shared error layout, with a friendly message + the right next action. */
+function AuthErrorUnguarded() {
+  const [view, setView] = useState<ErrorViewModel | null>(null);
   useEffect(() => {
     const id = new URLSearchParams(location.search).get('id');
-    if (!id) return;
-    void fetch(`/.ory/self-service/errors?id=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } })
-      .then((r) => r.json())
-      .then((j) => setMsg(j?.error?.reason ?? j?.error?.message ?? msg))
-      .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!id) {
+      setView(kratosErrorView(null, null, true));
+      return;
+    }
+    const ctl = new AbortController();
+    void fetch(`/.ory/self-service/errors?id=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' }, signal: ctl.signal })
+      .then(async (r) => {
+        if (r.status === 404 || r.status === 410) return setView(kratosErrorView(null, id));
+        if (!r.ok) return setView(kratosErrorView(null, id, true));
+        // the container is either `{id, error:{…}}` or a list of them (older Kratos)
+        const j = (await r.json()) as KratosErrorBody | KratosErrorBody[];
+        setView(kratosErrorView(Array.isArray(j) ? (j[0] ?? null) : j, id));
+      })
+      .catch((e: unknown) => {
+        if (!(e instanceof DOMException && e.name === 'AbortError')) setView(kratosErrorView(null, id, true));
+      });
+    return () => ctl.abort();
   }, []);
-  return (
-    <Container size="sm" className="flex min-h-dvh flex-col justify-center py-8">
-      <Stack gap={6} align="center">
-        <Logo />
-        <Card className="w-full" padding={5}>
-          <Stack gap={4}>
-            <Heading level={2} tone="danger">
-              Sign-in problem
-            </Heading>
-            <Text tone="muted">{msg}</Text>
-            <a href="/auth/login">
-              <Button block>Back to log in</Button>
-            </a>
-          </Stack>
-        </Card>
-      </Stack>
-    </Container>
-  );
+  if (!view)
+    return (
+      <main className="flex min-h-dvh items-center justify-center" data-testid="auth-error-loading">
+        <Spinner size={32} />
+      </main>
+    );
+  return <ErrorPage view={view} />;
 }
+
+export default withErrorBoundary('auth-error', AuthErrorUnguarded);

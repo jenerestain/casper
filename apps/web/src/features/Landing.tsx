@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { Button, Container, Heading, Inline, Stack, Text, GemIcon, Card } from '../design-system';
 import { Logo } from './Logo';
 import { whoami } from '../lib/kratos';
+import { withErrorBoundary } from './errors/ErrorBoundary';
 
-export default function Landing() {
+function LandingUnguarded() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     void whoami().then((w) => setUser(w ? (w.identity?.traits?.username ?? 'player') : null));
@@ -64,3 +65,5 @@ export default function Landing() {
     </main>
   );
 }
+
+export default withErrorBoundary('landing', LandingUnguarded);

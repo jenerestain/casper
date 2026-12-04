@@ -161,6 +161,8 @@
   @keyframes px-pop { 0% { transform: translateY(8px); opacity: 0; } 100% { transform: none; opacity: 1; } }
   @keyframes px-slide-up { from { transform: translateY(100%); } to { transform: none; } }
   @keyframes px-slide-right { from { transform: translateX(100%); } to { transform: none; } }
+  @keyframes px-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+  .anim-float { animation: px-float 2.4s steps(4, end) infinite; }
   .anim-spin { animation: px-spin 0.8s steps(8, end) infinite; }
   .anim-blink { animation: px-blink 1s steps(2, end) infinite; }
   .anim-pop { animation: px-pop 0.2s steps(4, end) both; }

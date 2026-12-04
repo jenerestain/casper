@@ -1,0 +1,21 @@
+---
+// Layout for the static error pages (404, 5xx, 429, offline, ...). Same chrome as Base, minus the app's
+// runtime config script, so an error page never depends on anything that might itself be failing.
+import '../styles/global.css';
+interface Props { title: string; status?: string; }
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#110f1d" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title} · Casper</title>
+  </head>
+  <body class="px-bg-grid">
+    <slot />
+  </body>
+</html>

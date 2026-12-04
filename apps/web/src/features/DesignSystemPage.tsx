@@ -1,3 +1,5 @@
+import { ErrorView } from './errors/ErrorScreen';
+import { ERROR_CATALOG } from '../lib/errorCatalog';
 import { useState } from 'react';
 import {
   Avatar, Badge, Box, Button, Card, ConnectionBanner, Container, Divider, Field, GemIcon, Grid, Heading, ICON_NAMES, Icon, IconButton, Inline, Input, Modal, Panel, Progress, Select, Sheet, Spinner, Stack, Tabs, Text, ToastProvider, ToggleTile, PlayerCard, useToast,
@@ -168,6 +170,20 @@ function Page() {
                 ))}
               </Inline>
             </Panel>
+          </Section>
+
+          <Section title="Error states" id="errors">
+            <Text size="sm" tone="muted">One component (<code>ErrorState</code>, ghost + code + title + message + actions + collapsed details) is used for static pages, Kratos errors, error boundaries and in-app fatal states. Copy lives in <code>lib/errorCatalog.ts</code>.</Text>
+            <Grid cols={1} mdCols={2} gap={4}>
+              {(['404', '429', '502', 'offline', 'room_not_found', '403'] as const).map((k) => (
+                <Card key={k} data-testid={`ds-error-${k}`}>
+                  <ErrorView view={{ ...ERROR_CATALOG[k], autoRetry: undefined }} compact />
+                </Card>
+              ))}
+              <Card data-testid="ds-error-details">
+                <ErrorView view={{ ...ERROR_CATALOG['500'], details: 'TypeError: cannot read properties of undefined', reference: 'req-7f3a9c' }} compact />
+              </Card>
+            </Grid>
           </Section>
 
           <Section title="Game components" id="game">
