@@ -75,6 +75,20 @@ server {
         proxy_buffering off;
     }
 
+    # Profile picture upload: the only endpoint that takes a body bigger than 128k (the API caps it at 2 MB).
+    location = /api/me/avatar {
+        client_max_body_size 2560k;
+        limit_req zone=casper_auth burst=5 nodelay;
+        proxy_pass http://casper_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 30s;
+    }
+
     # REST API. The API key is NOT injected here: clients must send X-Api-Key themselves.
     location /api/ {
         limit_req zone=casper_api burst=60 nodelay;

@@ -15,7 +15,10 @@ selfservice:
   default_browser_return_url: ${CASPER_PUBLIC_URL}/
   allowed_return_urls:
     - ${CASPER_PUBLIC_URL}/
+    - ${CASPER_PUBLIC_URL}/settings
   methods:
+    profile:
+      enabled: true
     password:
       enabled: true
       config:
@@ -26,7 +29,7 @@ selfservice:
     error:
       ui_url: ${CASPER_PUBLIC_URL}/auth/error
     settings:
-      ui_url: ${CASPER_PUBLIC_URL}/auth/settings
+      ui_url: ${CASPER_PUBLIC_URL}/settings
       privileged_session_max_age: 15m
     recovery:
       enabled: true
@@ -80,7 +83,7 @@ identity:
 
 courier:
   smtp:
-    connection_uri: ${KRATOS_SMTP_URI}
+    connection_uri: ${KRATOS_COURIER_SMTP_URI}
     from_address: no-reply@casper.local
     from_name: Casper
 

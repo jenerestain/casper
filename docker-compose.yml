@@ -86,7 +86,8 @@ services:
       KRATOS_ADMIN_PORT: ${KRATOS_ADMIN_PORT:-4434}
       KRATOS_SECRET_COOKIE: ${KRATOS_SECRET_COOKIE:?set KRATOS_SECRET_COOKIE}
       KRATOS_SECRET_CIPHER: ${KRATOS_SECRET_CIPHER:?set KRATOS_SECRET_CIPHER}
-      KRATOS_SMTP_URI: ${KRATOS_SMTP_URI:-smtp://mailslurper:1025/?disable_starttls=true}
+      # Optional. Recovery/verification mails need a real SMTP server here (see .env.example); unset = mails are queued and never delivered.
+      KRATOS_COURIER_SMTP_URI: ${KRATOS_COURIER_SMTP_URI:-}
     volumes:
       - ./infra/kratos:/etc/config/kratos:ro
     depends_on:
@@ -129,12 +130,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-
-  # Optional: catches Kratos mails. `docker compose --profile mail up -d`; UI via docker-compose.dev.yml.
-  mailslurper:
-    image: oryd/mailslurper:latest-smtps
-    profiles: ["mail"]
-    <<: *restart
 
 volumes:
   postgres_auth_data:
