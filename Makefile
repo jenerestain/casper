@@ -1,4 +1,4 @@
-.PHONY: env up down logs ps build test lint smoke
+.PHONY: env up down logs ps build test lint smoke web-check e2e
 
 env:           ## create .env with generated secrets
 	@./infra/scripts/init-env.sh
@@ -17,3 +17,7 @@ lint:
 	cargo clippy --workspace --all-targets -- -D warnings
 smoke:         ## curl checks against the running compose stack
 	./infra/scripts/smoke.sh
+web-check:     ## typecheck + lint + unit tests + build of apps/web
+	cd apps/web && npm ci && npm run typecheck && npm run lint && npm test && npm run build
+e2e:           ## Playwright against the running compose stack (rebuild web first: docker compose up -d --build web)
+	cd apps/web && npx playwright test

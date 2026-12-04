@@ -4,7 +4,7 @@
 
 ```
 browser ──► nginx (only published port: ${CASPER_BIND_ADDR}:${CASPER_HTTP_PORT})
-              ├─ /            → web      (placeholder now; Astro + React + Tailwind later)
+              ├─ /            → web      (static Astro build served by nginx; React islands + Three.js)
               ├─ /casper-config.js        (runtime config incl. API key, from env)
               ├─ /.ory/       → kratos:4433 (public API; same origin ⇒ first-party cookies)
               └─ /api/        → api:3000   (Axum; WS at /api/ws)
@@ -54,8 +54,8 @@ Rules: controllers and WS handlers contain no business rules; services never bui
 Cargo.toml                 workspace (crates/*, apps/api)
 crates/rules               game rules engine (separate owner)
 apps/api                   Axum API (+ Dockerfile, migrations, tests)
-apps/web                   Astro/React/Tailwind frontend (not built yet)
-infra/nginx|kratos|postgres|web-placeholder|scripts
+apps/web                   Astro + React islands + Tailwind v4 + Three.js frontend (+ Dockerfile, vitest, Playwright e2e)
+infra/nginx|kratos|postgres|scripts
 docker-compose.yml         full stack; docker-compose.dev.yml = dev extras (mailslurper UI)
 docs/                      protocol.md (client contract), architecture.md
 ```
@@ -66,3 +66,16 @@ docs/                      protocol.md (client contract), architecture.md
 * `apps/api/tests/ws_flow.rs`: boots the real app against Postgres with a mock Kratos `/sessions/whoami`; covers REST guards, two clients playing, idempotent retries, chat, disconnect → resume with missed chat, restart restore, auto-play and forfeit of an absent player.
 * `make test` starts a throwaway Postgres container and runs `cargo test --workspace`; without `TEST_DATABASE_URL` the DB tests print `SKIPPED` and pass.
 * `make smoke` curls the running compose stack through nginx.
+
+## Web app (`apps/web`)
+
+* **Build/serve.** `apps/web/Dockerfile` is multi-stage: `node:22-alpine` runs `astro build` (static output), the result is copied into `nginx:alpine`
+  which serves it on `$CASPER_WEB_PORT` (config: `apps/web/nginx/default.conf.template`, hashed `/_astro/*` cached immutably, HTML `no-cache`). The public
+  nginx (`infra/nginx`) still routes `/` → web, `/api` → API, `/.ory` → Kratos and renders `/casper-config.js` (API key) at start — nothing secret is in the image.
+* **Pages** (all prerendered shells hydrated as `client:only="react"` islands): `/`, `/auth/{login,registration,recovery,verification,settings,error}`
+  (Kratos JSON browser flows rendered from `ui.nodes`; Kratos `ui_url`s already pointed at these paths), `/lobby`, `/room?id=…`, `/design-system`.
+* **Networking.** `src/lib/api.ts` (typed REST), `src/lib/socket.ts` (`CasperSocket`: backoff+jitter, `room.resume` with `last_seq`/`last_chat_id`, gap detection,
+  app-level ping/pong, online/offline + visibility handling, idempotent action/chat retries), `src/lib/store.ts` (pure reducer + tiny store),
+  `src/lib/connection.ts` (glue). The room id is remembered in `localStorage` (`casper:room`) so a reload or `/lobby` visit returns to the table.
+* **Design system** — see `apps/web/DESIGN_SYSTEM.md`. **3D table** — `apps/web/src/three/` (procedural 8-bit textures, low-poly meshes, snapped stepped animation).
+* **Tests.** `npm test` (vitest: socket/backoff, reducer, hints, layout, design-system components), `npm run e2e` (Playwright against the running compose stack).
