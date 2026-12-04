@@ -19,6 +19,23 @@ make smoke                     # curl checks through nginx
   (the API's `ALLOWED_ORIGINS` and Kratos use it), then `docker compose up -d --build`. Open that same URL on every device.
 * Web only: `docker compose up -d --build web` (multi-stage image: Astro build → nginx static server).
 
+## Deploy to services-2 (Tailscale development)
+
+Run `./infra/scripts/deploy-services2.sh` from this checkout. It deploys committed `HEAD`
+over SSH (`root@192.168.0.32`), builds only the `casper` Compose project, and waits for it
+to become healthy. On first deploy it creates `/root/services/casper/.env` with fresh
+secrets; later deploys reuse it and the database volumes.
+
+Open **http://100.86.222.86:18088** with Tailscale connected, including on your phone.
+Casper listens only on the server's Tailscale IPv4. This HTTP development deployment
+uses Kratos `--dev` so browser cookies work; if clipboard access is unavailable, enter
+the displayed room code manually.
+
+Override the SSH target, server directory, or port with `CASPER_DEPLOY_HOST`,
+`CASPER_DEPLOY_PATH`, or `CASPER_DEPLOY_PORT`. Choose a free port for the first deploy.
+If the port or Tailscale IP changes, update the bind address, port and origin in the
+server `.env` before redeploying.
+
 ## Develop / test
 
 ```sh
