@@ -37,6 +37,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     <<: *restart
+    mem_limit: ${CASPER_API_MEM_LIMIT:-512m}
     environment:
       BIND_ADDR: 0.0.0.0:${CASPER_API_PORT:-3000}
       DATABASE_URL: postgres://${POSTGRES_APP_USER:-casper}:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD}@postgres-app:5432/${POSTGRES_APP_DB:-casper}

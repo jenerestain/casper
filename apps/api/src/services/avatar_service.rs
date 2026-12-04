@@ -7,7 +7,7 @@
 //! metadata (EXIF/ICC/text chunks cannot survive a re-encode from raw pixels) and the original upload is
 //! never stored.
 
-use std::io::Cursor;
+use std::{io::Cursor, sync::Arc};
 
 use image::{
     ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage,
@@ -15,6 +15,7 @@ use image::{
 };
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::{
@@ -28,7 +29,11 @@ use crate::{
 pub const AVATAR_PX: u32 = 64;
 pub const PRESET_COUNT: u8 = 8;
 /// Decoded dimensions above this are refused before any pixel buffer is allocated.
-const MAX_DIMENSION: u32 = 4096;
+const MAX_DIMENSION: u32 = 2048;
+/// Decoder allocation cap. A 2048x2048 RGBA frame is 16 MiB; this leaves headroom for decoder scratch only.
+const MAX_ALLOC: u64 = 40 * 1024 * 1024;
+/// Uploads decoded at the same time. Others get a 503 instead of queueing (bounds peak memory).
+const MAX_CONCURRENT_DECODES: usize = 2;
 
 fn bad_image(msg: &str) -> AppError {
     AppError::new(
@@ -49,7 +54,7 @@ pub fn process(bytes: &[u8], kind: ImageKind) -> AppResult<Vec<u8>> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
-    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
     let mut decoder = reader
         .into_decoder()
@@ -60,7 +65,16 @@ pub fn process(bytes: &[u8], kind: ImageKind) -> AppResult<Vec<u8>> {
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
-    Ok(encode_png(&pixelate(&img.to_rgba8())))
+    // Crop and shrink on the decoded (native-format) image so no full-size RGBA copy is ever made.
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h).max(1);
+    let square = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+    let small = if side > AVATAR_PX {
+        square.resize_exact(AVATAR_PX / 2, AVATAR_PX / 2, FilterType::Triangle)
+    } else {
+        square
+    };
+    Ok(encode_png(&pixelate(&small.to_rgba8())))
 }
 
 fn flatten(p: &image::Rgba<u8>) -> Rgb<u8> {
@@ -168,11 +182,16 @@ pub struct StoredAvatar {
 pub struct AvatarService {
     pool: PgPool,
     bus: EventBus,
+    decodes: Arc<Semaphore>,
 }
 
 impl AvatarService {
     pub fn new(pool: PgPool, bus: EventBus) -> Self {
-        Self { pool, bus }
+        Self {
+            pool,
+            bus,
+            decodes: Arc::new(Semaphore::new(MAX_CONCURRENT_DECODES)),
+        }
     }
 
     async fn store(&self, id: Uuid, png: &[u8], kind: &str) -> AppResult<Profile> {
@@ -184,11 +203,20 @@ impl AvatarService {
     }
 
     pub async fn set_upload(&self, id: Uuid, bytes: &[u8], kind: ImageKind) -> AppResult<Profile> {
+        let permit = self.decodes.clone().try_acquire_owned().map_err(|_| {
+            AppError::unavailable(
+                "avatar_busy",
+                "Too many pictures are being processed; try again in a moment",
+            )
+        })?;
         let bytes = bytes.to_vec();
-        // decoding is CPU work: keep it off the async workers
-        let png = tokio::task::spawn_blocking(move || process(&bytes, kind))
-            .await
-            .map_err(AppError::internal)??;
+        // decoding is CPU work: keep it off the async workers (the permit lives as long as the work)
+        let png = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            process(&bytes, kind)
+        })
+        .await
+        .map_err(AppError::internal)??;
         self.store(id, &png, "upload").await
     }
 
@@ -328,6 +356,26 @@ mod tests {
         let huge = RgbaImage::from_pixel(4200, 8, image::Rgba([1, 2, 3, 255]));
         assert_eq!(
             process(&png_of(&huge), ImageKind::Png).unwrap_err().code,
+            "avatar_unreadable"
+        );
+    }
+
+    #[test]
+    fn max_dimension_solid_png_is_processed_within_the_alloc_cap() {
+        // 2048x2048 solid: tiny file, 16 MiB decoded. Must succeed under MAX_ALLOC without full-size copies.
+        let img =
+            RgbaImage::from_pixel(MAX_DIMENSION, MAX_DIMENSION, image::Rgba([9, 99, 199, 255]));
+        let png = png_of(&img);
+        assert!(png.len() < 100 * 1024, "{}", png.len());
+        let out = decode(&process(&png, ImageKind::Png).unwrap());
+        assert_eq!(out.dimensions(), (64, 64));
+    }
+
+    #[test]
+    fn four_k_png_is_refused_before_decoding() {
+        let img = RgbaImage::from_pixel(4096, 4096, image::Rgba([1, 2, 3, 255]));
+        assert_eq!(
+            process(&png_of(&img), ImageKind::Png).unwrap_err().code,
             "avatar_unreadable"
         );
     }
