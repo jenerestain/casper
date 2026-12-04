@@ -8,7 +8,9 @@ serve:
     base_url: ${CASPER_PUBLIC_URL}/.ory/
     port: ${KRATOS_PUBLIC_PORT}
   admin:
-    base_url: http://kratos:${KRATOS_ADMIN_PORT}/
+    # The public listener can use this base URL when generating redirects for
+    # admin routes. nginx blocks those routes; the admin port stays private.
+    base_url: ${CASPER_PUBLIC_URL}/.ory/
     port: ${KRATOS_ADMIN_PORT}
 
 selfservice:

@@ -75,6 +75,10 @@ server {
         return 200 "window.__CASPER__={apiBase:'/api',wsPath:'/api/ws',kratosBase:'/.ory',apiKey:'${CASPER_API_KEY}',mailEnabled:'${CASPER_MAIL_ENABLED}'==='1'};\n";
     }
 
+    # The admin API is private, even when Kratos generates a same-origin URL for it.
+    location = /.ory/admin { return 404; }
+    location ^~ /.ory/admin/ { return 404; }
+
     # Kratos public API under the same origin => first-party cookies.
     location /.ory/ {
         limit_req zone=casper_auth burst=20 nodelay;
