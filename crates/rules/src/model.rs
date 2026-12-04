@@ -111,8 +111,9 @@ impl Tokens {
         self.get(c.into())
     }
 
-    pub fn total(&self) -> u8 {
-        self.white + self.blue + self.green + self.red + self.black + self.gold
+    /// Number of tokens (summed as `u32`, so even absurd client input cannot overflow).
+    pub fn total(&self) -> u32 {
+        Gem::ALL.iter().map(|&g| self.get(g) as u32).sum()
     }
 
     /// Adds `other` to `self`.
@@ -192,6 +193,10 @@ pub struct PlayerState {
     pub purchased: Vec<Card>,
     pub reserved: Vec<ReservedCard>,
     pub nobles: Vec<Noble>,
+    /// The player left the game for good (resigned / abandoned). Their tokens went back to the
+    /// bank and reserved cards were removed; they are skipped in turn order and never win.
+    #[serde(default)]
+    pub forfeited: bool,
 }
 
 impl PlayerState {
@@ -202,6 +207,7 @@ impl PlayerState {
             purchased: Vec::new(),
             reserved: Vec::new(),
             nobles: Vec::new(),
+            forfeited: false,
         }
     }
 
@@ -332,6 +338,14 @@ pub enum Event {
     Passed {
         player: PlayerId,
     },
+    /// The turn was ended on the player's behalf (absent / timed out); see [`crate::skip_turn`].
+    Skipped {
+        player: PlayerId,
+    },
+    /// The player left the game; see [`crate::forfeit`].
+    Forfeited {
+        player: PlayerId,
+    },
     FinalRoundTriggered {
         player: PlayerId,
     },
@@ -392,6 +406,8 @@ pub enum RuleError {
     NobleNotAvailable,
     /// `Pass` attempted while another action is possible.
     PassNotAllowed,
+    /// The seat has already left the game.
+    AlreadyForfeited,
 }
 
 impl std::fmt::Display for RuleError {

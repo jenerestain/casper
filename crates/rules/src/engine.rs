@@ -92,7 +92,10 @@ pub fn validate(state: &GameState, player: PlayerId, action: &Action) -> Result<
 
 /// Every action `player` may legally take right now (empty if not their turn).
 pub fn legal_actions(state: &GameState, player: PlayerId) -> Vec<Action> {
-    if state.phase == Phase::GameOver || state.current != player {
+    if state.phase == Phase::GameOver
+        || state.current != player
+        || state.player(player).is_none_or(|p| p.forfeited)
+    {
         return Vec::new();
     }
     match &state.phase {
@@ -116,12 +119,16 @@ pub fn legal_actions(state: &GameState, player: PlayerId) -> Vec<Action> {
     }
 }
 
+fn excess_tokens(t: &Tokens) -> u32 {
+    t.total().saturating_sub(HAND_LIMIT as u32)
+}
+
 /// All distinct token multisets that discard exactly the excess.
 fn discard_candidates(state: &GameState, player: PlayerId) -> Vec<Tokens> {
     let Some(p) = state.player(player) else {
         return Vec::new();
     };
-    let excess = p.tokens.total().saturating_sub(HAND_LIMIT);
+    let excess = u8::try_from(excess_tokens(&p.tokens)).unwrap_or(u8::MAX);
     let mut out = Vec::new();
     fn rec(gems: &[Gem], held: &Tokens, left: u8, cur: Tokens, out: &mut Vec<Tokens>) {
         match gems.split_first() {
@@ -193,7 +200,7 @@ fn step(
     if s.phase == Phase::GameOver {
         return Err(RuleError::GameOver);
     }
-    if player != s.current || s.player(player).is_none() {
+    if player != s.current || s.player(player).is_none_or(|p| p.forfeited) {
         return Err(RuleError::NotYourTurn);
     }
     match s.phase.clone() {
@@ -218,8 +225,8 @@ fn step(
         Phase::Discard => match action {
             Action::DiscardTokens { tokens } => {
                 let me = &s.players[pidx(player)];
-                let excess = me.tokens.total().saturating_sub(HAND_LIMIT);
-                if tokens.total() != excess || !me.tokens.contains(&tokens) {
+                let excess = excess_tokens(&me.tokens);
+                if !me.tokens.contains(&tokens) || tokens.total() != excess {
                     return Err(RuleError::InvalidDiscard);
                 }
                 s.players[pidx(player)].tokens.sub(&tokens);
@@ -484,7 +491,7 @@ fn pass(s: &mut GameState, p: PlayerId, ev: &mut Vec<Event>) -> Result<(), RuleE
 
 /// After a main action: enforce the hand limit, then nobles, then end the turn.
 fn after_main(s: &mut GameState, ev: &mut Vec<Event>) {
-    if s.players[pidx(s.current)].tokens.total() > HAND_LIMIT {
+    if s.players[pidx(s.current)].tokens.total() > HAND_LIMIT as u32 {
         s.phase = Phase::Discard;
     } else {
         resolve_nobles(s, ev);
@@ -529,41 +536,150 @@ fn award_noble(s: &mut GameState, p: PlayerId, id: NobleId, ev: &mut Vec<Event>)
 }
 
 /// Finish the current player's turn: detect the final-round trigger, end the
-/// game after the last seat of the final round, otherwise pass the turn on.
+/// game after the last active seat of the final round, otherwise pass the turn
+/// on to the next seat that has not forfeited.
 fn end_turn(s: &mut GameState, ev: &mut Vec<Event>) {
     s.turn_count += 1;
     let cur = s.current;
-    if !s.final_round && s.players[pidx(cur)].prestige() >= s.config.target_score as u32 {
+    let cur_forfeited = s.players[pidx(cur)].forfeited;
+    if !cur_forfeited
+        && !s.final_round
+        && s.players[pidx(cur)].prestige() >= s.config.target_score as u32
+    {
         s.final_round = true;
         ev.push(Event::FinalRoundTriggered { player: cur });
     }
-    let next = PlayerId((cur.0 + 1) % s.config.player_count);
-    let round_complete = next.0 == 0;
-    let stalemate = s.consecutive_passes >= s.config.player_count;
+    let n = s.players.len();
+    let Some(next) = (1..=n)
+        .map(|d| (pidx(cur) + d) % n)
+        .find(|&i| !s.players[i].forfeited)
+    else {
+        finish_game(s, ev);
+        return;
+    };
+    // Wrapped around the table: the round is complete.
+    let round_complete = next <= pidx(cur);
+    let stalemate = s.consecutive_passes as usize >= active_count(s);
     if (s.final_round && round_complete) || stalemate {
         finish_game(s, ev);
     } else {
-        s.current = next;
+        s.current = PlayerId(next as u8);
         s.phase = Phase::Main;
-        ev.push(Event::TurnStarted { player: next });
+        ev.push(Event::TurnStarted { player: s.current });
     }
 }
 
+fn active_count(s: &GameState) -> usize {
+    s.players.iter().filter(|p| !p.forfeited).count()
+}
+
+/// Winners are decided among the players still in the game; with nobody left
+/// there is no winner.
 fn finish_game(s: &mut GameState, ev: &mut Vec<Event>) {
-    let best = s
-        .players
-        .iter()
-        .map(|p| (p.prestige(), std::cmp::Reverse(p.purchased.len())))
-        .max()
-        .unwrap();
-    s.winners = s
-        .players
-        .iter()
-        .filter(|p| (p.prestige(), std::cmp::Reverse(p.purchased.len())) == best)
-        .map(|p| p.id)
-        .collect();
+    let key = |p: &PlayerState| (p.prestige(), std::cmp::Reverse(p.purchased.len()));
+    let best = s.players.iter().filter(|p| !p.forfeited).map(key).max();
+    s.winners = match best {
+        Some(best) => s
+            .players
+            .iter()
+            .filter(|p| !p.forfeited && key(p) == best)
+            .map(|p| p.id)
+            .collect(),
+        None => Vec::new(),
+    };
     s.phase = Phase::GameOver;
     ev.push(Event::GameEnded {
         winners: s.winners.clone(),
     });
+}
+
+/// End the current turn on the player's behalf (absent, or idle past the turn
+/// timeout) without changing their tokens, except for the minimum a pending
+/// phase demands: a pending discard returns the excess (colors first, gold
+/// last), a pending noble choice takes the first noble. A skip is not a pass
+/// (it does not count toward a stalemate). Atomic.
+pub fn skip_turn(state: &mut GameState, player: PlayerId) -> Result<Vec<Event>, RuleError> {
+    let mut next = state.clone();
+    let mut events = Vec::new();
+    skip_step(&mut next, player, &mut events)?;
+    *state = next;
+    Ok(events)
+}
+
+fn skip_step(s: &mut GameState, player: PlayerId, ev: &mut Vec<Event>) -> Result<(), RuleError> {
+    if s.phase == Phase::GameOver {
+        return Err(RuleError::GameOver);
+    }
+    if player != s.current || s.player(player).is_none_or(|p| p.forfeited) {
+        return Err(RuleError::NotYourTurn);
+    }
+    ev.push(Event::Skipped { player });
+    match s.phase.clone() {
+        Phase::Main => end_turn(s, ev),
+        Phase::Discard => {
+            let mut left = excess_tokens(&s.players[pidx(player)].tokens);
+            let mut tokens = Tokens::default();
+            // Colors in order first, gold only if nothing else can cover it.
+            for gem in Gem::ALL {
+                let take = (s.players[pidx(player)].tokens.get(gem) as u32).min(left);
+                *tokens.get_mut(gem) = take as u8;
+                left -= take;
+            }
+            s.players[pidx(player)].tokens.sub(&tokens);
+            s.bank.add(&tokens);
+            ev.push(Event::Discarded { player, tokens });
+            resolve_nobles(s, ev);
+            finish_pending_noble(s, player, ev);
+        }
+        Phase::ChooseNoble { .. } => finish_pending_noble(s, player, ev),
+        Phase::GameOver => return Err(RuleError::GameOver),
+    }
+    Ok(())
+}
+
+fn finish_pending_noble(s: &mut GameState, player: PlayerId, ev: &mut Vec<Event>) {
+    if let Phase::ChooseNoble { options } = s.phase.clone() {
+        if let Some(&first) = options.first() {
+            award_noble(s, player, first, ev);
+        }
+        end_turn(s, ev);
+    }
+}
+
+/// The player leaves the game for good. Their tokens return to the bank, their
+/// reserved cards are removed from play (face-down ones are never revealed),
+/// purchased cards and nobles stay on the table for display. They are skipped in
+/// turn order from now on and can never win. If it was their turn the turn
+/// passes on; if at most one player remains the game ends at once (the last
+/// player standing wins). Atomic.
+pub fn forfeit(state: &mut GameState, player: PlayerId) -> Result<Vec<Event>, RuleError> {
+    let mut next = state.clone();
+    let mut events = Vec::new();
+    forfeit_step(&mut next, player, &mut events)?;
+    *state = next;
+    Ok(events)
+}
+
+fn forfeit_step(s: &mut GameState, player: PlayerId, ev: &mut Vec<Event>) -> Result<(), RuleError> {
+    if s.phase == Phase::GameOver {
+        return Err(RuleError::GameOver);
+    }
+    let Some(p) = s.players.get_mut(pidx(player)) else {
+        return Err(RuleError::NotYourTurn);
+    };
+    if p.forfeited {
+        return Err(RuleError::AlreadyForfeited);
+    }
+    let returned = std::mem::take(&mut p.tokens);
+    p.reserved.clear();
+    p.forfeited = true;
+    s.bank.add(&returned);
+    ev.push(Event::Forfeited { player });
+    if active_count(s) <= 1 {
+        finish_game(s, ev);
+    } else if s.current == player {
+        s.phase = Phase::Main;
+        end_turn(s, ev);
+    }
+    Ok(())
 }
