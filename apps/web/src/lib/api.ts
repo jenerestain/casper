@@ -37,8 +37,9 @@ export class ApiClient {
     this.key = opts.apiKey ?? (() => getConfig().apiKey);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, raw?: Blob): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, raw?: Blob, timeoutMs?: number): Promise<T> {
     let res: Response;
+    const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
     try {
       res = await this.fetchImpl(`${this.base()}${path}`, {
         method,
@@ -49,11 +50,17 @@ export class ApiClient {
           ...(raw ? { 'Content-Type': raw.type || 'application/octet-stream' } : body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
+        signal,
       });
     } catch {
       throw new ApiError(0, 'network', 'Network error — check your connection');
     }
-    const text = await res.text();
+    let text: string;
+    try {
+      text = await res.text();
+    } catch {
+      throw new ApiError(0, 'network', 'Network error — check your connection');
+    }
     let json: unknown = null;
     if (text) {
       try {
@@ -74,7 +81,7 @@ export class ApiClient {
     return r.profile;
   };
   /** Single-use WebSocket ticket (30 s); needs the API key header + session. */
-  wsTicket = () => this.request<{ ticket: string; expires_in: number }>('POST', '/ws/ticket');
+  wsTicket = () => this.request<{ ticket: string; expires_in: number }>('POST', '/ws/ticket', undefined, undefined, 10_000);
   me = () => this.request<{ profile: Profile; avatar_token?: string }>('GET', '/me').then(this.profileOf);
   updateMe = (display_name: string) => this.request<{ profile: Profile }>('PATCH', '/me', { display_name }).then(this.profileOf);
   /** PUT the raw image (png/jpeg/webp ≤ 2 MB); the server crops and pixelates it. */
