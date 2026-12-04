@@ -1,0 +1,85 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { GameState } from '../../lib/protocol';
+import { BoardScene, type PickTarget } from '../../three/BoardScene';
+import { Button, Stack, Text } from '../../design-system';
+import { selectedGems, type Selection } from './useGameController';
+
+export interface BoardCanvasProps {
+  game: GameState;
+  affordable: ReadonlySet<number>;
+  selection: Selection;
+  onPick: (t: PickTarget) => void;
+  animate: boolean;
+  events: GameState['events'];
+}
+
+export function BoardCanvas({ game, affordable, selection, onPick, animate, events }: BoardCanvasProps) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const scene = useRef<BoardScene | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [epoch, setEpoch] = useState(0);
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  const latest = useRef({ game, affordable, selection, animate, events });
+  latest.current = { game, affordable, selection, animate, events };
+
+  const sceneSel = useMemo(
+    () => ({ cardId: selection.kind === 'card' ? selection.card.id : null, deckTier: selection.kind === 'deck' ? selection.tier : null, gems: selectedGems(selection) }),
+    [selection],
+  );
+
+  useEffect(() => {
+    const el = canvas.current;
+    const box = wrap.current;
+    if (!el || !box) return;
+    let s: BoardScene;
+    try {
+      s = new BoardScene(el);
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : 'WebGL unavailable');
+      return;
+    }
+    scene.current = s;
+    (window as unknown as { __casperBoard?: BoardScene }).__casperBoard = s;
+    s.onPick = (t) => pickRef.current(t);
+    const resize = () => s.setSize(box.clientWidth, box.clientHeight, window.devicePixelRatio || 1);
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(box);
+    const lost = (e: Event) => {
+      e.preventDefault();
+      setEpoch((n) => n + 1);
+    };
+    el.addEventListener('webglcontextlost', lost);
+    const l = latest.current;
+    s.setInput({ view: l.game.view, version: l.game.version, mySeat: l.game.you_seat, selection: sceneSel, affordable: l.affordable, takeable: new Set(), events: [], animate: false });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('webglcontextlost', lost);
+      s.dispose();
+      scene.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch]);
+
+  useEffect(() => {
+    scene.current?.setInput({ view: game.view, version: game.version, mySeat: game.you_seat, selection: sceneSel, affordable, takeable: new Set(), events, animate });
+  }, [game.view, game.version, game.you_seat, sceneSel, affordable, events, animate]);
+
+  if (failed)
+    return (
+      <Stack align="center" justify="center" gap={3} p={6} className="h-full text-center">
+        <Text tone="warning">The 3D table could not start ({failed}). You can still play with the controls below.</Text>
+        <Button variant="secondary" onClick={() => (setFailed(null), setEpoch((n) => n + 1))}>
+          Retry
+        </Button>
+      </Stack>
+    );
+
+  return (
+    <div ref={wrap} className="relative h-full w-full overflow-hidden" data-testid="board-wrap">
+      <canvas ref={canvas} data-testid="board-canvas" aria-label="Game table" className="pixelated block h-full w-full touch-manipulation" />
+    </div>
+  );
+}

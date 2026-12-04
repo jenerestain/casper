@@ -1,0 +1,7 @@
+---
+import Base from '../../layouts/Base.astro';
+import AuthFlow from '../../features/auth/AuthFlow';
+---
+<Base title="verification">
+  <AuthFlow kind="verification" client:only="react" />
+</Base>

@@ -1,0 +1,7 @@
+---
+import Base from '../layouts/Base.astro';
+import LobbyApp from '../features/lobby/LobbyApp';
+---
+<Base title="Lobby">
+  <LobbyApp client:only="react" />
+</Base>
