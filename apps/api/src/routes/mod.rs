@@ -42,12 +42,13 @@ pub fn build(state: AppState) -> Router {
         .route("/rooms/{id}/resign", post(games::resign))
         .route("/rooms/{id}/game", get(games::show))
         .route("/rooms/{id}/chat", get(chat::index))
+        .route("/ws/ticket", post(ws::issue_ticket))
         .route("/ws", get(ws::upgrade))
         .layer(from_fn_with_state(state.clone(), require_api_key))
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest("/api", api)
-        // Log method + path only: the query string can carry `?api_key=` (WebSocket upgrade).
+        // Log method + path only: the query string carries the WebSocket `?ticket=`.
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|req: &axum::http::Request<_>| {

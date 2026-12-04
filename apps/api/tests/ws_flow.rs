@@ -60,6 +60,7 @@ async fn mock_kratos(revoked: Arc<Mutex<HashSet<String>>>) -> SocketAddr {
         // Distinct sessions that differ only by case map to distinct identities.
         Ok(Json(json!({
             "active": true,
+            "id": Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("session:{name}").as_bytes()),
             "identity": { "id": Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()),
                           "traits": { "email": format!("{name}@test.local"), "username": name } }
         })))
@@ -159,15 +160,50 @@ impl Harness {
         (s, resp.json().await.unwrap_or(Value::Null))
     }
 
-    async fn ws(&self, who: &str) -> Client {
-        let mut req = format!("ws://{}/api/ws?api_key={KEY}", self.addr)
+    /// `POST /api/ws/ticket` as `who`.
+    async fn ticket(&self, who: &str) -> String {
+        let (st, r) = self
+            .rest(who, reqwest::Method::POST, "/ws/ticket", None)
+            .await;
+        assert_eq!(st, 200, "{r}");
+        r["ticket"].as_str().unwrap().to_string()
+    }
+
+    /// Open `ws://…/api/ws{query}` with the given session cookie (no API key anywhere).
+    async fn try_ws(
+        &self,
+        query: &str,
+        cookie: Option<&str>,
+        origin: Option<&str>,
+    ) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, Value> {
+        let mut req = format!("ws://{}/api/ws{query}", self.addr)
             .into_client_request()
             .unwrap();
-        req.headers_mut().insert(
-            "Cookie",
-            format!("ory_kratos_session={who}").parse().unwrap(),
-        );
-        let (s, _) = connect_async(req).await.expect("ws connect");
+        if let Some(c) = cookie {
+            req.headers_mut()
+                .insert("Cookie", format!("ory_kratos_session={c}").parse().unwrap());
+        }
+        if let Some(o) = origin {
+            req.headers_mut().insert("Origin", o.parse().unwrap());
+        }
+        match connect_async(req).await {
+            Ok((s, _)) => Ok(s),
+            Err(tokio_tungstenite::tungstenite::Error::Http(r)) => {
+                let body = r.body().clone().unwrap_or_default();
+                let mut v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                v["status"] = r.status().as_u16().into();
+                Err(v)
+            }
+            Err(e) => panic!("ws connect: {e}"),
+        }
+    }
+
+    async fn ws(&self, who: &str) -> Client {
+        let t = self.ticket(who).await;
+        let s = self
+            .try_ws(&format!("?ticket={t}"), Some(who), None)
+            .await
+            .expect("ws connect");
         let mut c = Client {
             s,
             seq: 0,
@@ -932,4 +968,163 @@ async fn one_room_per_user_holds_under_concurrency_and_names_may_collide() {
         a["profile"]["username"].as_str().unwrap().to_lowercase(),
         b["profile"]["username"].as_str().unwrap().to_lowercase()
     );
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn ws_ticket_issuance_requires_api_key_and_session() {
+    let h = Harness::new().await;
+    let url = format!("http://{}/api/ws/ticket", h.addr);
+    // no key -> invalid_api_key
+    let r = h
+        .http
+        .post(&url)
+        .header("Cookie", "ory_kratos_session=alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    assert_eq!(
+        r.json::<Value>().await.unwrap()["error"]["code"],
+        "invalid_api_key"
+    );
+    // key but no session -> not_authenticated
+    let r = h
+        .http
+        .post(&url)
+        .header("X-Api-Key", KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    assert_eq!(
+        r.json::<Value>().await.unwrap()["error"]["code"],
+        "not_authenticated"
+    );
+    // revoked session -> session_invalid
+    h.revoked.lock().unwrap().insert("alice".into());
+    let (st, r) = h
+        .rest("alice", reqwest::Method::POST, "/ws/ticket", None)
+        .await;
+    assert_eq!(
+        (st, r["error"]["code"].as_str()),
+        (401, Some("session_invalid"))
+    );
+    // a good one
+    let (st, r) = h
+        .rest("bob", reqwest::Method::POST, "/ws/ticket", None)
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(r["expires_in"], 30);
+    assert!(r["ticket"].as_str().unwrap().len() >= 32);
+    // GET is not a ticket endpoint
+    let (st, _) = h
+        .rest("bob", reqwest::Method::GET, "/ws/ticket", None)
+        .await;
+    assert_eq!(st, 405);
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn ws_upgrade_rejects_missing_reused_foreign_and_api_key_query() {
+    let h = Harness::new().await;
+    // no ticket at all
+    let e = h.try_ws("", Some("alice"), None).await.unwrap_err();
+    assert_eq!(
+        (e["status"].as_u64(), e["error"]["code"].as_str()),
+        (Some(401), Some("invalid_ticket"))
+    );
+    // the old ?api_key= form is not accepted any more (not even with a valid session)
+    let e = h
+        .try_ws(&format!("?api_key={KEY}"), Some("alice"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["error"]["code"], "invalid_ticket");
+    // garbage ticket
+    let e = h
+        .try_ws("?ticket=deadbeef", Some("alice"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["error"]["code"], "invalid_ticket");
+    // single use: the second attempt with the same ticket fails
+    let t = h.ticket("alice").await;
+    let mut ok = h
+        .try_ws(&format!("?ticket={t}"), Some("alice"), None)
+        .await
+        .unwrap();
+    assert!(ok.next().await.is_some(), "welcome");
+    let e = h
+        .try_ws(&format!("?ticket={t}"), Some("alice"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["error"]["code"], "invalid_ticket");
+    // foreign: alice's ticket presented with bob's session, then it is burned for alice too
+    let t = h.ticket("alice").await;
+    let e = h
+        .try_ws(&format!("?ticket={t}"), Some("bob"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["error"]["code"], "invalid_ticket");
+    let e = h
+        .try_ws(&format!("?ticket={t}"), Some("alice"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["error"]["code"], "invalid_ticket");
+    // valid ticket but no session cookie on the upgrade
+    let t = h.ticket("alice").await;
+    let e = h
+        .try_ws(&format!("?ticket={t}"), None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["status"], 401);
+    // session revoked between ticket and upgrade
+    let t = h.ticket("carol").await;
+    h.revoked.lock().unwrap().insert("carol".into());
+    let e = h
+        .try_ws(&format!("?ticket={t}"), Some("carol"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["error"]["code"], "session_invalid");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn ws_ticket_expires_and_origin_is_still_checked() {
+    let h = Harness::new().await;
+    // expired
+    let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, b"alice");
+    let t = h
+        .state
+        .tickets
+        .issue_with_ttl(id, None, Duration::from_millis(50))
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let e = h
+        .try_ws(&format!("?ticket={t}"), Some("alice"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e["error"]["code"], "invalid_ticket");
+
+    let h = Harness::with_env(&[("ALLOWED_ORIGINS", "http://good.example")]).await;
+    let t = h.ticket("alice").await;
+    let e = h
+        .try_ws(
+            &format!("?ticket={t}"),
+            Some("alice"),
+            Some("http://evil.example"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e["status"].as_u64(), e["error"]["code"].as_str()),
+        (Some(403), Some("origin_not_allowed"))
+    );
+    let t = h.ticket("alice").await;
+    h.try_ws(
+        &format!("?ticket={t}"),
+        Some("alice"),
+        Some("http://good.example"),
+    )
+    .await
+    .expect("allowed origin");
 }

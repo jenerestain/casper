@@ -9,12 +9,16 @@ use crate::exceptions::AppError;
 #[derive(Debug, Clone)]
 pub struct Identity {
     pub id: Uuid,
+    /// Kratos session id (`whoami.id`), when Kratos reports one.
+    pub session_id: Option<Uuid>,
     pub username: String,
     pub email: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Whoami {
+    #[serde(default)]
+    id: Option<Uuid>,
     #[serde(default = "yes")]
     active: bool,
     identity: WhoamiIdentity,
@@ -93,7 +97,10 @@ impl AuthService {
                 "Session is not active",
             ));
         }
-        parse_identity(who.identity)
+        parse_identity(who.identity).map(|i| Identity {
+            session_id: who.id,
+            ..i
+        })
     }
 }
 
@@ -112,6 +119,7 @@ fn parse_identity(i: WhoamiIdentity) -> Result<Identity, AppError> {
         .unwrap_or_else(|| format!("player-{}", &i.id.to_string()[..8]));
     Ok(Identity {
         id: i.id,
+        session_id: None,
         username,
         email: i.traits.email,
     })

@@ -20,7 +20,7 @@ use crate::{
         profile_service::ProfileService,
         room_service::RoomService,
     },
-    ws::{dispatcher, hub::Hub, presence},
+    ws::{dispatcher, hub::Hub, presence, ticket::TicketStore},
 };
 
 #[derive(Clone)]
@@ -29,6 +29,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub bus: EventBus,
     pub hub: Arc<Hub>,
+    /// Single-use WebSocket tickets (in memory: one API instance, see docs/architecture.md).
+    pub tickets: Arc<TicketStore>,
     pub auth: Arc<AuthService>,
     pub profiles: Arc<ProfileService>,
     pub avatars: Arc<AvatarService>,
@@ -51,6 +53,7 @@ impl AppState {
             games: Arc::new(GameService::new(pool.clone(), engine, bus.clone())),
             chat: Arc::new(ChatService::new(pool.clone(), bus.clone())),
             hub: Arc::new(Hub::default()),
+            tickets: Arc::new(TicketStore::default()),
             config: Arc::new(config),
             pool,
             bus,

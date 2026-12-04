@@ -8,7 +8,7 @@ All JSON is UTF-8. Timestamps are RFC 3339 UTC. Ids are UUID strings unless stat
 | Concern | Rule |
 |---|---|
 | Origin | Everything is same-origin behind nginx: app `/`, API `/api`, Kratos `/.ory/`. |
-| API key | Every `/api/*` request except `GET /api/health` needs the shared key: header `X-Api-Key: <key>`. WebSocket only (browsers can't set headers on `new WebSocket`): `?api_key=<key>` is also accepted on `/api/ws`. Missing/wrong → `401 invalid_api_key`. |
+| API key | Every `/api/*` request except `GET /api/health` needs the shared key: header `X-Api-Key: <key>`. The key is **never** accepted in a URL. `GET /api/ws` is the one exempt route (browsers can't set headers on `new WebSocket`): it is gated by a single-use ticket instead (§4). Missing/wrong → `401 invalid_api_key`. |
 | Getting the key in the browser | nginx serves `/casper-config.js` (generated at container start from `CASPER_API_KEY`, never in the bundle): `window.__CASPER__ = { apiBase:'/api', wsPath:'/api/ws', kratosBase:'/.ory', apiKey:'…' }`. Load it with `<script src="/casper-config.js">` before the app. The key is therefore not a user secret (see architecture.md); the Kratos session is the real credential. |
 | Session | Ory Kratos session cookie `ory_kratos_session` (set by `/.ory/…`, `SameSite=Lax`, sent automatically since same-origin). The API validates it with Kratos `/sessions/whoami` on every request. Non-browser clients may send `Authorization: Bearer <session_token>` instead. Missing → `401 not_authenticated`; expired/invalid → `401 session_invalid`; Kratos down → `503 auth_unavailable`. |
 | fetch | `fetch(url, { credentials: 'same-origin', headers: { 'X-Api-Key': key, 'Content-Type': 'application/json' } })` |
@@ -40,6 +40,8 @@ Bodies that fail JSON parsing at the HTTP layer (malformed JSON/wrong content-ty
 | code | HTTP | meaning / details |
 |---|---|---|
 | `invalid_api_key` | 401 | missing/wrong `X-Api-Key` |
+| `invalid_ticket` | 401 | WS ticket missing, expired, reused, or not for this session |
+| `too_many_tickets` | 429 | too many outstanding WS tickets for this identity |
 | `not_authenticated` | 401 | no session cookie/token |
 | `session_invalid` | 401 | Kratos rejected the session |
 | `auth_unavailable` | 503 | Kratos unreachable |
@@ -116,7 +118,14 @@ type ChatMessage = { id: number, room_id, user_id, username, display_name, avata
 
 ## 4. WebSocket `/api/ws`
 
-`GET /api/ws?api_key=<key>` with the session cookie, upgrade to WebSocket. The HTTP handshake fails (JSON error, §2) with 401/403 when the key, session or `Origin` is bad — handle by re-authenticating, not by blind retrying. Text frames only (binary → `bad_envelope`). Max frame 64 KiB.
+**Ticket.** The API key must not appear in a URL (proxy/CDN logs), so the socket is opened with a single-use ticket:
+
+1. `POST /api/ws/ticket` (headers `X-Api-Key`, session cookie; no body) → `200 {"ticket": "<64 hex>", "expires_in": 30}`. `401 invalid_api_key | not_authenticated | session_invalid`, `429 too_many_tickets` (more than 10 outstanding for one identity).
+2. `GET /api/ws?ticket=<ticket>` with the session cookie, upgrade to WebSocket.
+
+A ticket is 244 random bits, valid 30 s, bound to the Kratos identity and session id, and consumed by its first upgrade attempt (successful or not). The upgrade checks `Origin`, consumes the ticket, then re-validates the Kratos session from the upgrade request's cookie and requires it to match the binding. Tickets live in process memory (single API instance; a restart invalidates them and the client just fetches another; a multi-instance deployment would need a shared store). Clients fetch a **fresh ticket before every connect and reconnect**. `api_key` in the query string is ignored (→ `401 invalid_ticket`).
+
+The HTTP handshake fails (JSON error, §2) with 401/403 when the ticket (`invalid_ticket`), session or `Origin` is bad — handle by re-authenticating, not by blind retrying. Text frames only (binary → `bad_envelope`). Max frame 64 KiB.
 
 ### 4.1 Envelope
 

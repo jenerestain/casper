@@ -45,7 +45,14 @@ export type SocketTarget = { kind: 'none' } | { kind: 'lobby' } | { kind: 'room'
 export type AuthProbe = () => Promise<'ok' | 'unauthorized' | 'forbidden' | 'unknown'>;
 
 export interface SocketOptions {
-  url: () => string;
+  /** Builds the socket URL from a freshly fetched single-use ticket. */
+  url: (ticket: string) => string;
+  /**
+   * Fetches a new single-use WS ticket (`POST /api/ws/ticket`) before every connect/reconnect.
+   * Rejecting with `{status: 401|403}` is an auth failure (fatal); anything else is a network
+   * failure and goes through the normal backoff. Omit only in tests that need no ticket.
+   */
+  fetchTicket?: () => Promise<string>;
   createSocket: (url: string) => WebSocketLike;
   /** highest chat id seen so far (sent in room.resume) */
   getLastChatId?: () => number | undefined;
@@ -136,6 +143,8 @@ export class CasperSocket {
   private resumeSeqs = new Set<number>();
   private disposeEnv: (() => void) | null = null;
   private failedBeforeWelcome = 0;
+  /** Bumped by every connect/detach so a late ticket response cannot open a stale socket. */
+  private connectGen = 0;
   private readonly opts: Required<Pick<SocketOptions, 'pingIntervalMs' | 'pongTimeoutMs' | 'pendingTtlMs'>> & SocketOptions;
 
   constructor(opts: SocketOptions) {
@@ -235,9 +244,36 @@ export class CasperSocket {
       phase: this.status.everConnected || this.status.attempt > 0 ? 'reconnecting' : 'connecting',
       retryAt: null,
     });
+    const gen = ++this.connectGen;
+    const { fetchTicket } = this.opts;
+    if (!fetchTicket) {
+      this.open(gen, '');
+      return;
+    }
+    fetchTicket().then(
+      (ticket) => this.open(gen, ticket),
+      (err: unknown) => {
+        if (gen !== this.connectGen || !this.started) return;
+        const status = (err as { status?: number } | null)?.status;
+        if (status === 401 || status === 403) {
+          this.clearRetry();
+          this.setStatus({ phase: 'fatal', fatal: status === 401 ? 'unauthorized' : 'forbidden', retryAt: null });
+          return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          this.setStatus({ phase: 'offline', retryAt: null });
+          return;
+        }
+        this.scheduleRetry();
+      },
+    );
+  }
+
+  private open(gen: number, ticket: string): void {
+    if (gen !== this.connectGen || !this.started) return;
     let ws: WebSocketLike;
     try {
-      ws = this.opts.createSocket(this.opts.url());
+      ws = this.opts.createSocket(this.opts.url(ticket));
     } catch {
       this.scheduleRetry();
       return;
@@ -262,6 +298,7 @@ export class CasperSocket {
   }
 
   private detach(closeSocket: boolean): void {
+    this.connectGen++;
     const ws = this.ws;
     this.ws = null;
     this.welcomed = false;

@@ -8,7 +8,7 @@ import { Store, lastChatId } from './store';
 export interface ConnectionDeps {
   api?: ApiClient;
   createSocket?: (url: string) => WebSocketLike;
-  url?: () => string;
+  url?: (ticket: string) => string;
 }
 
 /** Glues REST + socket + store for one page. One instance per page load (MPA). */
@@ -33,7 +33,8 @@ export class Connection {
       }
     };
     this.socket = new CasperSocket({
-      url: deps.url ?? (() => wsUrl(getConfig())),
+      url: deps.url ?? ((ticket) => wsUrl(ticket, getConfig())),
+      fetchTicket: async () => (await this.api.wsTicket()).ticket,
       createSocket: deps.createSocket ?? ((u) => new WebSocket(u) as unknown as WebSocketLike),
       getLastChatId: () => lastChatId(this.store.getState()),
       probeAuth,

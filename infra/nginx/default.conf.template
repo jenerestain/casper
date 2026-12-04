@@ -1,7 +1,7 @@
 # Rendered by the nginx image (envsubst) from environment variables.
 # Only $CASPER_* variables are substituted; nginx variables are untouched.
 
-# Log $uri (no query string) so the WebSocket ?api_key= never lands in logs.
+# Log $uri (no query string) so the WebSocket ?ticket= never lands in access logs (the API key is never in any URL).
 log_format casper '$remote_addr - [$time_local] "$request_method $uri" $status $body_bytes_sent "$http_user_agent"';
 
 limit_req_zone $binary_remote_addr zone=casper_api:10m rate=30r/s;

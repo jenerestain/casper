@@ -15,9 +15,12 @@ export function getConfig(): RuntimeConfig {
   return { ...DEFAULTS, ...(injected ?? {}) };
 }
 
-/** ws:// or wss:// URL for the socket, derived from the page origin. */
-export function wsUrl(cfg: RuntimeConfig = getConfig(), loc: Pick<Location, 'protocol' | 'host'> = window.location): string {
+/**
+ * ws:// or wss:// URL for the socket, derived from the page origin. The only query parameter is the
+ * single-use `ticket` (see docs/protocol.md §4.1): the API key never appears in a URL.
+ */
+export function wsUrl(ticket?: string, cfg: RuntimeConfig = getConfig(), loc: Pick<Location, 'protocol' | 'host'> = window.location): string {
   const scheme = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-  const q = cfg.apiKey ? `?api_key=${encodeURIComponent(cfg.apiKey)}` : '';
+  const q = ticket ? `?ticket=${encodeURIComponent(ticket)}` : '';
   return `${scheme}//${loc.host}${cfg.wsPath}${q}`;
 }

@@ -73,6 +73,8 @@ export class ApiClient {
     setAvatarToken(r.avatar_token);
     return r.profile;
   };
+  /** Single-use WebSocket ticket (30 s); needs the API key header + session. */
+  wsTicket = () => this.request<{ ticket: string; expires_in: number }>('POST', '/ws/ticket');
   me = () => this.request<{ profile: Profile; avatar_token?: string }>('GET', '/me').then(this.profileOf);
   updateMe = (display_name: string) => this.request<{ profile: Profile }>('PATCH', '/me', { display_name }).then(this.profileOf);
   /** PUT the raw image (png/jpeg/webp ≤ 2 MB); the server crops and pixelates it. */

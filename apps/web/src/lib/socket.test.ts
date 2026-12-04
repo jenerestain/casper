@@ -304,3 +304,71 @@ describe('CasperSocket', () => {
     expect(FakeWS.instances).toHaveLength(1);
   });
 });
+
+describe('CasperSocket tickets', () => {
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+  function makeTicketed(fetchTicket: () => Promise<string>) {
+    return make({ url: (t: string) => `ws://x/api/ws?ticket=${t}`, fetchTicket });
+  }
+
+  it('fetches a fresh ticket before every connect and reconnect; the URL carries only the ticket', async () => {
+    let n = 0;
+    const fetchTicket = vi.fn(async () => `t${++n}`);
+    const { s } = makeTicketed(fetchTicket);
+    s.setTarget({ kind: 'lobby' });
+    s.start();
+    expect(FakeWS.instances).toHaveLength(0); // nothing opens before the ticket arrives
+    await flush();
+    expect(FakeWS.instances.map((w) => w.url)).toEqual(['ws://x/api/ws?ticket=t1']);
+    const ws = last();
+    ws.open();
+    ws.recv('welcome', welcome);
+    ws.drop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(FakeWS.instances.map((w) => w.url)).toEqual(['ws://x/api/ws?ticket=t1', 'ws://x/api/ws?ticket=t2']);
+    for (const w of FakeWS.instances) expect(w.url).not.toMatch(/api_key/);
+  });
+
+  it('a 401 on the ticket request is fatal (auth banner) and does not retry', async () => {
+    const fetchTicket = vi.fn(() => Promise.reject(Object.assign(new Error('no'), { status: 401 })));
+    const { s } = makeTicketed(fetchTicket);
+    s.start();
+    await flush();
+    expect(s.getStatus().phase).toBe('fatal');
+    expect(s.getStatus().fatal).toBe('unauthorized');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchTicket).toHaveBeenCalledTimes(1);
+    expect(FakeWS.instances).toHaveLength(0);
+  });
+
+  it('a network failure on the ticket request backs off and retries with the normal schedule', async () => {
+    let calls = 0;
+    const fetchTicket = vi.fn(async () => {
+      if (++calls < 3) throw Object.assign(new Error('net'), { status: 0 });
+      return 'ok';
+    });
+    const { s } = makeTicketed(fetchTicket);
+    s.start();
+    await flush();
+    expect(s.getStatus()).toMatchObject({ phase: 'reconnecting', attempt: 1 });
+    await vi.advanceTimersByTimeAsync(500); // first backoff step (random=1 → 500 ms)
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(s.getStatus().attempt).toBe(2);
+    await vi.advanceTimersByTimeAsync(1000); // second step
+    expect(fetchTicket).toHaveBeenCalledTimes(3);
+    expect(FakeWS.instances.map((w) => w.url)).toEqual(['ws://x/api/ws?ticket=ok']);
+  });
+
+  it('a ticket that arrives after stop() does not open a socket', async () => {
+    let resolve!: (t: string) => void;
+    const { s } = makeTicketed(() => new Promise<string>((r) => (resolve = r)));
+    s.start();
+    s.stop();
+    resolve('late');
+    await flush();
+    expect(FakeWS.instances).toHaveLength(0);
+  });
+});
