@@ -39,6 +39,42 @@ pub struct PublicGameState {
 }
 
 /// Build the view `viewer` is allowed to see (`None` = spectator).
-pub fn public_view(_state: &GameState, _viewer: Option<PlayerId>) -> PublicGameState {
-    unimplemented!("TODO(green)")
+pub fn public_view(state: &GameState, viewer: Option<PlayerId>) -> PublicGameState {
+    let players = state
+        .players
+        .iter()
+        .map(|p| PublicPlayer {
+            id: p.id,
+            tokens: p.tokens,
+            purchased: p.purchased.clone(),
+            reserved: p
+                .reserved
+                .iter()
+                .map(|r| ReservedView {
+                    tier: r.card.tier,
+                    card: (r.public || viewer == Some(p.id)).then(|| r.card.clone()),
+                })
+                .collect(),
+            nobles: p.nobles.clone(),
+            prestige: p.prestige(),
+        })
+        .collect();
+    PublicGameState {
+        config: state.config.clone(),
+        viewer,
+        players,
+        bank: state.bank,
+        deck_counts: [
+            state.decks[0].len(),
+            state.decks[1].len(),
+            state.decks[2].len(),
+        ],
+        board: state.board.clone(),
+        nobles: state.nobles.clone(),
+        current: state.current,
+        phase: state.phase.clone(),
+        final_round: state.final_round,
+        turn_count: state.turn_count,
+        winners: state.winners.clone(),
+    }
 }

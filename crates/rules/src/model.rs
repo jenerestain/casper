@@ -294,7 +294,10 @@ pub enum Action {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    TookTokens { player: PlayerId, tokens: Tokens },
+    TookTokens {
+        player: PlayerId,
+        tokens: Tokens,
+    },
     /// `card` is `None` after redaction for deck reserves.
     Reserved {
         player: PlayerId,
@@ -310,14 +313,34 @@ pub enum Event {
         payment: Tokens,
     },
     /// A face-up slot was refilled from the deck.
-    CardRevealed { tier: u8, card: CardId },
-    Discarded { player: PlayerId, tokens: Tokens },
-    NobleVisited { player: PlayerId, noble: NobleId },
-    NobleChoiceRequired { player: PlayerId, options: Vec<NobleId> },
-    Passed { player: PlayerId },
-    FinalRoundTriggered { player: PlayerId },
-    TurnStarted { player: PlayerId },
-    GameEnded { winners: Vec<PlayerId> },
+    CardRevealed {
+        tier: u8,
+        card: CardId,
+    },
+    Discarded {
+        player: PlayerId,
+        tokens: Tokens,
+    },
+    NobleVisited {
+        player: PlayerId,
+        noble: NobleId,
+    },
+    NobleChoiceRequired {
+        player: PlayerId,
+        options: Vec<NobleId>,
+    },
+    Passed {
+        player: PlayerId,
+    },
+    FinalRoundTriggered {
+        player: PlayerId,
+    },
+    TurnStarted {
+        player: PlayerId,
+    },
+    GameEnded {
+        winners: Vec<PlayerId>,
+    },
 }
 
 impl Event {

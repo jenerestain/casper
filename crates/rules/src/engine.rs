@@ -31,7 +31,11 @@ pub fn new_game(player_count: u8, seed: u64) -> Result<GameState, RuleError> {
     let cards = all_cards();
     let mut decks: [Vec<Card>; 3] = Default::default();
     for (i, deck) in decks.iter_mut().enumerate() {
-        *deck = cards.iter().filter(|c| c.tier as usize == i + 1).cloned().collect();
+        *deck = cards
+            .iter()
+            .filter(|c| c.tier as usize == i + 1)
+            .cloned()
+            .collect();
         deck.shuffle(&mut rng);
     }
     let mut board: [Vec<Card>; 3] = Default::default();
@@ -51,7 +55,9 @@ pub fn new_game(player_count: u8, seed: u64) -> Result<GameState, RuleError> {
             seed,
             target_score: TARGET_SCORE,
         },
-        players: (0..player_count).map(|i| PlayerState::new(PlayerId(i))).collect(),
+        players: (0..player_count)
+            .map(|i| PlayerState::new(PlayerId(i)))
+            .collect(),
         bank,
         decks,
         board,
@@ -98,8 +104,45 @@ pub fn legal_actions(state: &GameState, player: PlayerId) -> Vec<Action> {
             }
             v
         }
-        Phase::Discard | Phase::ChooseNoble { .. } | Phase::GameOver => Vec::new(), // TODO
+        Phase::Discard => discard_candidates(state, player)
+            .into_iter()
+            .map(|tokens| Action::DiscardTokens { tokens })
+            .collect(),
+        Phase::ChooseNoble { options } => options
+            .iter()
+            .map(|&noble| Action::ChooseNoble { noble })
+            .collect(),
+        Phase::GameOver => Vec::new(),
     }
+}
+
+/// All distinct token multisets that discard exactly the excess.
+fn discard_candidates(state: &GameState, player: PlayerId) -> Vec<Tokens> {
+    let Some(p) = state.player(player) else {
+        return Vec::new();
+    };
+    let excess = p.tokens.total().saturating_sub(HAND_LIMIT);
+    let mut out = Vec::new();
+    fn rec(gems: &[Gem], held: &Tokens, left: u8, cur: Tokens, out: &mut Vec<Tokens>) {
+        match gems.split_first() {
+            None => {
+                if left == 0 {
+                    out.push(cur);
+                }
+            }
+            Some((&g, rest)) => {
+                for n in 0..=held.get(g).min(left) {
+                    let mut next = cur;
+                    *next.get_mut(g) = n;
+                    rec(rest, held, left - n, next, out);
+                }
+            }
+        }
+    }
+    if excess > 0 {
+        rec(&Gem::ALL, &p.tokens, excess, Tokens::default(), &mut out);
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -113,9 +156,13 @@ fn main_candidates(state: &GameState, player: PlayerId) -> Vec<Action> {
     for i in 0..5 {
         for j in i + 1..5 {
             for k in j + 1..5 {
-                v.push(Action::TakeThreeDifferent { colors: vec![c[i], c[j], c[k]] });
+                v.push(Action::TakeThreeDifferent {
+                    colors: vec![c[i], c[j], c[k]],
+                });
             }
-            v.push(Action::TakeThreeDifferent { colors: vec![c[i], c[j]] });
+            v.push(Action::TakeThreeDifferent {
+                colors: vec![c[i], c[j]],
+            });
         }
         v.push(Action::TakeThreeDifferent { colors: vec![c[i]] });
         v.push(Action::TakeTwoSame { color: c[i] });
@@ -151,6 +198,7 @@ fn step(
     }
     match s.phase.clone() {
         Phase::Main => {
+            let is_pass = action == Action::Pass;
             match action {
                 Action::TakeThreeDifferent { colors } => take_three(s, player, &colors, ev)?,
                 Action::TakeTwoSame { color } => take_two(s, player, color, ev)?,
@@ -163,12 +211,37 @@ fn step(
                     return Err(RuleError::WrongPhase)
                 }
             }
-            end_turn(s, ev);
+            s.consecutive_passes = if is_pass { s.consecutive_passes + 1 } else { 0 };
+            after_main(s, ev);
             Ok(())
         }
-        Phase::Discard | Phase::ChooseNoble { .. } | Phase::GameOver => {
-            Err(RuleError::WrongPhase) // TODO
-        }
+        Phase::Discard => match action {
+            Action::DiscardTokens { tokens } => {
+                let me = &s.players[pidx(player)];
+                let excess = me.tokens.total().saturating_sub(HAND_LIMIT);
+                if tokens.total() != excess || !me.tokens.contains(&tokens) {
+                    return Err(RuleError::InvalidDiscard);
+                }
+                s.players[pidx(player)].tokens.sub(&tokens);
+                s.bank.add(&tokens);
+                ev.push(Event::Discarded { player, tokens });
+                resolve_nobles(s, ev);
+                Ok(())
+            }
+            _ => Err(RuleError::WrongPhase),
+        },
+        Phase::ChooseNoble { options } => match action {
+            Action::ChooseNoble { noble } => {
+                if !options.contains(&noble) {
+                    return Err(RuleError::NobleNotAvailable);
+                }
+                award_noble(s, player, noble, ev);
+                end_turn(s, ev);
+                Ok(())
+            }
+            _ => Err(RuleError::WrongPhase),
+        },
+        Phase::GameOver => Err(RuleError::GameOver),
     }
 }
 
@@ -205,7 +278,10 @@ fn take_three(
         *taken.get_mut(c.into()) = 1;
     }
     move_to_player(s, p, &taken);
-    ev.push(Event::TookTokens { player: p, tokens: taken });
+    ev.push(Event::TookTokens {
+        player: p,
+        tokens: taken,
+    });
     Ok(())
 }
 
@@ -220,7 +296,10 @@ fn take_two(
     }
     let taken = Tokens::of(color.into(), 2);
     move_to_player(s, p, &taken);
-    ev.push(Event::TookTokens { player: p, tokens: taken });
+    ev.push(Event::TookTokens {
+        player: p,
+        tokens: taken,
+    });
     Ok(())
 }
 
@@ -253,7 +332,10 @@ fn take_from_board(s: &mut GameState, id: CardId, ev: &mut Vec<Event>) -> Result
         if let Some(slot) = s.board[t].iter().position(|c| c.id == id) {
             return Ok(match s.decks[t].pop() {
                 Some(new) => {
-                    ev.push(Event::CardRevealed { tier: t as u8 + 1, card: new.id });
+                    ev.push(Event::CardRevealed {
+                        tier: t as u8 + 1,
+                        card: new.id,
+                    });
                     std::mem::replace(&mut s.board[t][slot], new)
                 }
                 None => s.board[t].remove(slot),
@@ -279,7 +361,9 @@ fn reserve_visible(
         from_deck: false,
         gold_gained: gold,
     });
-    s.players[pidx(p)].reserved.push(ReservedCard { card, public: true });
+    s.players[pidx(p)]
+        .reserved
+        .push(ReservedCard { card, public: true });
     Ok(())
 }
 
@@ -293,7 +377,9 @@ fn reserve_deck(
         return Err(RuleError::InvalidTier);
     }
     check_reserve_room(s, p)?;
-    let card = s.decks[tier as usize - 1].pop().ok_or(RuleError::DeckEmpty)?;
+    let card = s.decks[tier as usize - 1]
+        .pop()
+        .ok_or(RuleError::DeckEmpty)?;
     let gold = grant_gold(s, p);
     ev.push(Event::Reserved {
         player: p,
@@ -302,7 +388,10 @@ fn reserve_deck(
         from_deck: true,
         gold_gained: gold,
     });
-    s.players[pidx(p)].reserved.push(ReservedCard { card, public: false });
+    s.players[pidx(p)].reserved.push(ReservedCard {
+        card,
+        public: false,
+    });
     Ok(())
 }
 
@@ -336,7 +425,12 @@ fn finish_purchase(
 ) {
     s.players[pidx(p)].tokens.sub(&pay);
     s.bank.add(&pay);
-    ev.push(Event::Purchased { player: p, card: card.id, from_reserve, payment: pay });
+    ev.push(Event::Purchased {
+        player: p,
+        card: card.id,
+        from_reserve,
+        payment: pay,
+    });
     s.players[pidx(p)].purchased.push(card);
 }
 
@@ -388,12 +482,88 @@ fn pass(s: &mut GameState, p: PlayerId, ev: &mut Vec<Event>) -> Result<(), RuleE
     Ok(())
 }
 
-/// Advance to the next player (simple version; extended with discards,
-/// nobles and game end in later steps).
+/// After a main action: enforce the hand limit, then nobles, then end the turn.
+fn after_main(s: &mut GameState, ev: &mut Vec<Event>) {
+    if s.players[pidx(s.current)].tokens.total() > HAND_LIMIT {
+        s.phase = Phase::Discard;
+    } else {
+        resolve_nobles(s, ev);
+    }
+}
+
+/// Noble visit at end of turn: none / automatic (one) / player's choice (several).
+fn resolve_nobles(s: &mut GameState, ev: &mut Vec<Event>) {
+    let p = s.current;
+    let bonuses = s.players[pidx(p)].bonuses();
+    let options: Vec<NobleId> = s
+        .nobles
+        .iter()
+        .filter(|n| (0..5).all(|i| bonuses[i] >= n.requirement[i]))
+        .map(|n| n.id)
+        .collect();
+    match options.as_slice() {
+        [] => end_turn(s, ev),
+        [one] => {
+            award_noble(s, p, *one, ev);
+            end_turn(s, ev);
+        }
+        _ => {
+            ev.push(Event::NobleChoiceRequired {
+                player: p,
+                options: options.clone(),
+            });
+            s.phase = Phase::ChooseNoble { options };
+        }
+    }
+}
+
+fn award_noble(s: &mut GameState, p: PlayerId, id: NobleId, ev: &mut Vec<Event>) {
+    if let Some(pos) = s.nobles.iter().position(|n| n.id == id) {
+        let noble = s.nobles.remove(pos);
+        s.players[pidx(p)].nobles.push(noble);
+        ev.push(Event::NobleVisited {
+            player: p,
+            noble: id,
+        });
+    }
+}
+
+/// Finish the current player's turn: detect the final-round trigger, end the
+/// game after the last seat of the final round, otherwise pass the turn on.
 fn end_turn(s: &mut GameState, ev: &mut Vec<Event>) {
     s.turn_count += 1;
-    let next = PlayerId((s.current.0 + 1) % s.config.player_count);
-    s.current = next;
-    s.phase = Phase::Main;
-    ev.push(Event::TurnStarted { player: next });
+    let cur = s.current;
+    if !s.final_round && s.players[pidx(cur)].prestige() >= s.config.target_score as u32 {
+        s.final_round = true;
+        ev.push(Event::FinalRoundTriggered { player: cur });
+    }
+    let next = PlayerId((cur.0 + 1) % s.config.player_count);
+    let round_complete = next.0 == 0;
+    let stalemate = s.consecutive_passes >= s.config.player_count;
+    if (s.final_round && round_complete) || stalemate {
+        finish_game(s, ev);
+    } else {
+        s.current = next;
+        s.phase = Phase::Main;
+        ev.push(Event::TurnStarted { player: next });
+    }
+}
+
+fn finish_game(s: &mut GameState, ev: &mut Vec<Event>) {
+    let best = s
+        .players
+        .iter()
+        .map(|p| (p.prestige(), std::cmp::Reverse(p.purchased.len())))
+        .max()
+        .unwrap();
+    s.winners = s
+        .players
+        .iter()
+        .filter(|p| (p.prestige(), std::cmp::Reverse(p.purchased.len())) == best)
+        .map(|p| p.id)
+        .collect();
+    s.phase = Phase::GameOver;
+    ev.push(Event::GameEnded {
+        winners: s.winners.clone(),
+    });
 }
