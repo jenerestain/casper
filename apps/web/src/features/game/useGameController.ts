@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Connection } from '../../lib/connection';
 import { describeError } from '../../lib/errors';
 import { newId, type Action, type Card, type Color, type GameState, type Gem, type PublicPlayer } from '../../lib/protocol';
+import { playLocalSound } from '../../audio';
 import { affordability, bonuses, gemsToAction, toggleGem, type GemPick } from '../../game/hints';
 import type { PickTarget } from '../../three/BoardScene';
 
@@ -66,6 +67,7 @@ export function useGameController(conn: Connection, game: GameState, onError: (m
         setSelection({ kind: 'none' });
         return true;
       } catch (e) {
+        playLocalSound('invalid');
         onError(describeError(e));
         return false;
       } finally {

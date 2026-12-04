@@ -3,6 +3,7 @@ import type { Card, Gem, Noble, PublicGameState, RuleEvent, Tokens } from '../li
 import { GEMS } from '../lib/protocol';
 import {
   BOARD_BOUNDS,
+  COMPACT_BOUNDS,
   CARD_H,
   CARD_T,
   CARD_W,
@@ -42,6 +43,8 @@ export interface SceneInput {
   affordable: ReadonlySet<number>;
   /** gem piles that are takeable right now (guidance glow) */
   takeable: ReadonlySet<Gem>;
+  /** card / deck the keyboard focus is on (drawn as a bright frame + lift) */
+  focus?: PickTarget | null;
   /** events of the transition just applied; animated only when `animate` */
   events: RuleEvent[];
   animate: boolean;
@@ -99,6 +102,9 @@ export class BoardScene {
   private w = 1;
   private h = 1;
   private pitch = 58;
+  private bankVisible = true;
+  private focusFrame = new THREE.Group();
+  private ringOn = new Map<Gem, boolean>();
   private disposed = false;
   private tokenGeo!: THREE.CylinderGeometry;
   private cardGeo: THREE.BoxGeometry;
@@ -114,7 +120,7 @@ export class BoardScene {
     this.renderer.setClearColor(new THREE.Color(this.pal.bg));
     this.tex = new TextureCache(this.pal);
     this.cardGeo = new THREE.BoxGeometry(CARD_W, CARD_T, CARD_H);
-    this.glowGeo = new THREE.BoxGeometry(CARD_W + 0.25, CARD_T * 0.5, CARD_H + 0.25);
+    this.glowGeo = new THREE.BoxGeometry(CARD_W + 0.125, CARD_T * 0.5, CARD_H + 0.125);
     this.sideMat = new THREE.MeshBasicMaterial({ color: shade(this.pal.surface, 0.1) });
     this.disposables.push(this.cardGeo, this.glowGeo, this.sideMat, this.tex);
     this.buildStatic();
@@ -129,6 +135,14 @@ export class BoardScene {
     const lightD = new THREE.DirectionalLight(0xffffff, 1.4);
     lightD.position.set(-3, 8, 4);
     this.scene.add(lightA, lightD);
+
+    // keyboard-focus frame: four bars around a card / deck, hidden until something is focused
+    const barGeo = new THREE.BoxGeometry(1, 1, 1);
+    const barMat = new THREE.MeshBasicMaterial({ color: this.pal.text });
+    this.focusFrame.visible = false;
+    for (let i = 0; i < 4; i++) this.focusFrame.add(new THREE.Mesh(barGeo, barMat));
+    this.scene.add(this.focusFrame);
+    this.disposables.push(barGeo, barMat);
 
     const b = BOARD_BOUNDS;
     const w = b.maxX - b.minX + 1.5;
@@ -233,16 +247,25 @@ export class BoardScene {
     // Portrait phones: straight top-down view fitted edge to edge so each card is ~60 css px wide (cost chips stay legible).
     const topDown = this.w < 640;
     this.pitch = topDown ? 90 : 58;
-    const bounds = topDown ? { ...BOARD_BOUNDS, minX: BOARD_BOUNDS.minX + 0.15, maxX: BOARD_BOUNDS.maxX - 0.15 } : BOARD_BOUNDS;
-    const dist = fitDistance(this.camera.aspect, this.camera.fov, this.pitch, bounds, topDown ? 1.02 : 1.2);
+    this.setBankVisible(!topDown);
+    const bounds = topDown ? COMPACT_BOUNDS : BOARD_BOUNDS;
+    const dist = fitDistance(this.camera.aspect, this.camera.fov, this.pitch, bounds, topDown ? 1.0 : 1.2);
     const p = (this.pitch * Math.PI) / 180;
-    const cz = (BOARD_BOUNDS.minZ + BOARD_BOUNDS.maxZ) / 2;
+    const cz = (bounds.minZ + bounds.maxZ) / 2;
     this.camera.up.set(0, topDown ? 0 : 1, topDown ? -1 : 0);
     this.camera.position.set(0, Math.sin(p) * dist, cz + Math.cos(p) * dist);
     this.camera.lookAt(0, 0, cz);
     this.camera.updateProjectionMatrix();
     this.dirty = true;
     this.kick();
+  }
+
+  /** The 3D token row is hidden on phones (the DOM gem bar is the control there). */
+  private setBankVisible(on: boolean) {
+    this.gemInst.forEach((m) => (m.visible = on));
+    this.gemHit.forEach((m) => (m.visible = on));
+    this.gemRing.forEach((m, g) => (m.visible = on && this.ringOn.get(g) === true));
+    this.bankVisible = on;
   }
 
   // ---- state sync -----------------------------------------------------------
@@ -452,8 +475,9 @@ export class BoardScene {
       const selected = inp.selection.cardId === id;
       const hovered = this.hover?.kind === 'card' && this.hover.id === id;
       const afford = inp.affordable.has(id);
-      obj.lift = selected ? 0.375 : hovered ? 0.125 : 0;
-      const color = selected ? this.pal.accent : afford ? this.pal.gems.green : hovered ? this.pal.primary : null;
+      const focused = inp.focus?.kind === 'card' && inp.focus.id === id;
+      obj.lift = selected ? 0.375 : focused ? 0.25 : hovered ? 0.125 : 0;
+      const color = selected ? this.pal.accent : focused ? this.pal.text : afford ? this.pal.gems.green : hovered ? this.pal.primary : null;
       obj.glow.visible = color !== null;
       if (color && obj.glowColor !== color) {
         (obj.glow.material as THREE.MeshBasicMaterial).color.set(color);
@@ -465,7 +489,8 @@ export class BoardScene {
       const selected = inp.selection.gems.includes(gem);
       const hovered = this.hover?.kind === 'gem' && this.hover.gem === gem;
       const takeable = inp.takeable.has(gem);
-      ring.visible = selected || hovered || takeable;
+      this.ringOn.set(gem, selected || hovered || takeable);
+      ring.visible = this.bankVisible && (selected || hovered || takeable);
       (ring.material as THREE.MeshBasicMaterial).color.set(selected ? this.pal.accent : hovered ? this.pal.primary : shade(this.pal.accent, -0.55));
       ring.scale.setScalar(selected ? 1.15 : 1);
       const n = this.pileHeights.get(gem) ?? 0;
@@ -474,12 +499,47 @@ export class BoardScene {
       hit.userData.selected = selected;
       void n;
     });
+    this.placeFocusFrame(inp.focus ?? null);
     // Selected deck is shown by lifting its stack slightly
     for (const d of this.decks) {
       const sel = inp.selection.deckTier === d.tier;
       d.mesh.position.x = deckPos(d.tier).x;
       d.mesh.position.z = deckPos(d.tier).z - (sel ? 0.125 : 0);
     }
+  }
+
+  private placeFocusFrame(target: PickTarget | null) {
+    const f = this.focusFrame;
+    let x = 0;
+    let z = 0;
+    let y = 0.1;
+    if (target?.kind === 'card') {
+      const c = this.cards.get(target.id);
+      if (c) ({ x, z } = c.base);
+      else target = null;
+    } else if (target?.kind === 'deck') {
+      const tier = target.tier;
+      const d = this.decks.find((k) => k.tier === tier);
+      if (d?.mesh.visible) {
+        x = deckPos(d.tier).x;
+        z = deckPos(d.tier).z;
+        y = d.mesh.scale.y + 0.05;
+      } else target = null;
+    } else target = null;
+    f.visible = target !== null;
+    if (!target) return;
+    const off = 0.0625; // frame centre line sits inside the gap between cards
+    const t = 0.0625;
+    const [top, bottom, left, right] = f.children as THREE.Mesh[];
+    top!.scale.set(CARD_W + off * 2 + t, 0.03, t);
+    top!.position.set(0, 0, -(CARD_H / 2 + off));
+    bottom!.scale.copy(top!.scale);
+    bottom!.position.set(0, 0, CARD_H / 2 + off);
+    left!.scale.set(t, 0.03, CARD_H + off * 2 + t);
+    left!.position.set(-(CARD_W / 2 + off), 0, 0);
+    right!.scale.copy(left!.scale);
+    right!.position.set(CARD_W / 2 + off, 0, 0);
+    f.position.set(snap(x), y, snap(z));
   }
 
   // ---- animation ------------------------------------------------------------
@@ -556,7 +616,7 @@ export class BoardScene {
     this.cards.forEach((c) => out.push(c.mesh));
     this.nobles.forEach((n) => out.push(n));
     this.decks.forEach((d) => d.mesh.visible && out.push(d.mesh));
-    this.gemHit.forEach((h) => out.push(h));
+    if (this.bankVisible) this.gemHit.forEach((h) => out.push(h));
     return out;
   }
 

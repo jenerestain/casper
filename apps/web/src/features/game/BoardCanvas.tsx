@@ -11,9 +11,11 @@ export interface BoardCanvasProps {
   onPick: (t: PickTarget) => void;
   animate: boolean;
   events: GameState['events'];
+  /** card / deck the keyboard focus is on (from the accessible market list) */
+  focus?: PickTarget | null;
 }
 
-export function BoardCanvas({ game, affordable, selection, onPick, animate, events }: BoardCanvasProps) {
+export function BoardCanvas({ game, affordable, selection, onPick, animate, events, focus = null }: BoardCanvasProps) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<BoardScene | null>(null);
@@ -21,8 +23,8 @@ export function BoardCanvas({ game, affordable, selection, onPick, animate, even
   const [epoch, setEpoch] = useState(0);
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
-  const latest = useRef({ game, affordable, selection, animate, events });
-  latest.current = { game, affordable, selection, animate, events };
+  const latest = useRef({ game, affordable, selection, animate, events, focus });
+  latest.current = { game, affordable, selection, animate, events, focus };
 
   const sceneSel = useMemo(
     () => ({ cardId: selection.kind === 'card' ? selection.card.id : null, deckTier: selection.kind === 'deck' ? selection.tier : null, gems: selectedGems(selection) }),
@@ -53,7 +55,7 @@ export function BoardCanvas({ game, affordable, selection, onPick, animate, even
     };
     el.addEventListener('webglcontextlost', lost);
     const l = latest.current;
-    s.setInput({ view: l.game.view, version: l.game.version, mySeat: l.game.you_seat, selection: sceneSel, affordable: l.affordable, takeable: new Set(), events: [], animate: false });
+    s.setInput({ view: l.game.view, version: l.game.version, mySeat: l.game.you_seat, selection: sceneSel, affordable: l.affordable, takeable: new Set(), focus: l.focus, events: [], animate: false });
     return () => {
       ro.disconnect();
       el.removeEventListener('webglcontextlost', lost);
@@ -64,8 +66,8 @@ export function BoardCanvas({ game, affordable, selection, onPick, animate, even
   }, [epoch]);
 
   useEffect(() => {
-    scene.current?.setInput({ view: game.view, version: game.version, mySeat: game.you_seat, selection: sceneSel, affordable, takeable: new Set(), events, animate });
-  }, [game.view, game.version, game.you_seat, sceneSel, affordable, events, animate]);
+    scene.current?.setInput({ view: game.view, version: game.version, mySeat: game.you_seat, selection: sceneSel, affordable, takeable: new Set(), focus, events, animate });
+  }, [game.view, game.version, game.you_seat, sceneSel, affordable, events, animate, focus]);
 
   if (failed)
     return (
@@ -78,7 +80,7 @@ export function BoardCanvas({ game, affordable, selection, onPick, animate, even
     );
 
   return (
-    <div ref={wrap} className="relative h-full w-full overflow-hidden" data-testid="board-wrap">
+    <div ref={wrap} className="relative h-full w-full overflow-hidden" data-testid="board-wrap" data-focus={focus ? (focus.kind === 'card' ? `card-${focus.id}` : focus.kind === 'deck' ? `deck-${focus.tier}` : focus.kind) : undefined}>
       <canvas ref={canvas} data-testid="board-canvas" aria-label="Game table" className="pixelated block h-full w-full touch-manipulation" />
     </div>
   );

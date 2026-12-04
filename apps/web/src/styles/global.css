@@ -167,3 +167,13 @@
   .anim-slide-up { animation: px-slide-up 0.24s steps(6, end) both; }
   .anim-slide-right { animation: px-slide-right 0.24s steps(6, end) both; }
 }
+
+/* Range slider (design-system Slider): square thumb, flat track, 44px hit area -------------------- */
+@layer components {
+  .px-range { appearance: none; background: transparent; width: 100%; min-height: var(--size-touch); cursor: pointer; }
+  .px-range::-webkit-slider-runnable-track { height: calc(var(--spacing) * 3); background: var(--color-bg); border: 2px solid var(--color-line); border-radius: var(--radius-sm); }
+  .px-range::-moz-range-track { height: calc(var(--spacing) * 3); background: var(--color-bg); border: 2px solid var(--color-line); border-radius: var(--radius-sm); }
+  .px-range::-webkit-slider-thumb { appearance: none; margin-top: calc(var(--spacing) * -2.5); width: calc(var(--spacing) * 5); height: calc(var(--spacing) * 5); background: var(--color-accent); border: 2px solid var(--color-bg); border-radius: var(--radius-sm); box-shadow: var(--shadow-pixel-sm); }
+  .px-range::-moz-range-thumb { width: calc(var(--spacing) * 5); height: calc(var(--spacing) * 5); background: var(--color-accent); border: 2px solid var(--color-bg); border-radius: var(--radius-sm); box-shadow: var(--shadow-pixel-sm); }
+  .px-range:disabled { opacity: 0.5; cursor: not-allowed; }
+}

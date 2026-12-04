@@ -44,7 +44,7 @@ describe('layout', () => {
     expect(cardPos(1, 0).x).toBeGreaterThan(deckPos(1).x);
   });
   it('centres nobles and gems', () => {
-    expect(nobleXs(3)).toEqual([-1.25, 0, 1.25]);
+    expect(nobleXs(3)).toEqual([-1.125, 0, 1.125]);
     expect(gemX(0)).toBe(-gemX(5));
   });
   it('a narrower aspect needs the camera further away', () => {

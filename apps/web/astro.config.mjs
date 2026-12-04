@@ -7,7 +7,8 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   output: 'static',
   integrations: [react()],
-  vite: { plugins: [tailwindcss()] },
+  // assetsInlineLimit 0: never inline fonts as data: URIs (CSP font-src 'self' would block them).
+  vite: { plugins: [tailwindcss()], build: { assetsInlineLimit: 0 } },
   server: { host: true, port: 4321 },
   devToolbar: { enabled: false },
   build: { inlineStylesheets: 'auto' },

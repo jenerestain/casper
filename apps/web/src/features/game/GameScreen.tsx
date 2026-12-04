@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Box, Button, Heading, IconButton, Inline, Modal, Sheet, Stack, Tabs, Text, cx, useToast } from '../../design-system';
+import { Badge, Box, Button, Heading, IconButton, Inline, Modal, Sheet, Slider, Stack, Tabs, Text, ToggleTile, Icon, cx, useToast } from '../../design-system';
+import { useGameSounds, useSoundPrefs } from '../../audio';
 import { useMediaQuery } from '../../lib/hooks';
+import { boardAspect, COMPACT_BOUNDS } from '../../three/layout';
 import type { Connection } from '../../lib/connection';
 import type { ClientState } from '../../lib/store';
 import { describeEvent } from '../../game/hints';
@@ -12,6 +14,7 @@ import { DiscardModal, NobleChoiceModal, NobleInspectModal, ResultsModal, type R
 import { MarketList } from './MarketList';
 import { MyHand } from './MyHand';
 import { OpponentStrip } from './OpponentStrip';
+import type { PickTarget } from '../../three/BoardScene';
 import { useGameController } from './useGameController';
 
 export interface GameScreenProps {
@@ -27,12 +30,18 @@ export function GameScreen({ conn, state, onLeave, onResign, roomName }: GameScr
   const room = state.room!;
   const toast = useToast();
   const wide = useMediaQuery('(min-width: 1024px)');
+  // Phones: portrait (narrow) and landscape (short). Landscape phones get a board column + a scrolling controls column.
+  const landscape = useMediaQuery('(orientation: landscape) and (max-height: 500px) and (max-width: 1023px)');
+  const compact = useMediaQuery('(max-width: 639px), (max-height: 500px)');
   const [chatOpen, setChatOpen] = useState(false);
   const [handOpen, setHandOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [resignAsk, setResignAsk] = useState(false);
   const [resultsOpen, setResultsOpen] = useState(true);
   const ctl = useGameController(conn, game, toast.error);
+  useGameSounds(conn);
+  const sound = useSoundPrefs();
+  const [focus, setFocus] = useState<{ target: PickTarget; label: string } | null>(null);
   const view = game.view;
   const over = game.status !== 'playing';
 
@@ -88,6 +97,19 @@ export function GameScreen({ conn, state, onLeave, onResign, roomName }: GameScr
       onDismiss={(p) => conn.store.dispatch({ kind: 'local/chat_dismiss', client_msg_id: p.client_msg_id })}
     />
   );
+  const strip = <OpponentStrip game={game} state={state} nameOfSeat={nameOfSeat} compact={compact} vertical={landscape} />;
+  const board = <BoardCanvas game={game} affordable={ctl.affordable} selection={ctl.selection} onPick={ctl.pick} animate={animate} events={game.events} focus={focus?.target ?? null} />;
+  const market = (
+    <>
+      <MarketList ctl={ctl} view={view} onFocusChange={setFocus} />
+      {focus ? (
+        <div aria-hidden className="pointer-events-none absolute inset-x-2 top-2 z-raised rounded-md border-2 border-accent bg-surface px-2 py-1 text-xs text-text" data-testid="focus-caption">
+          {focus.label}
+        </div>
+      ) : null}
+    </>
+  );
+  const dock = <ActionDock ctl={ctl} view={view} game={game} lastEvent={lastEvent} turnName={turnName} over={over} onOpenHand={() => setHandOpen(true)} compactHand={!wide} compact={compact} />;
   const hand = ctl.me ? <MyHand ctl={ctl} view={view} /> : <Text tone="muted">You are spectating.</Text>;
 
   return (
@@ -104,15 +126,31 @@ export function GameScreen({ conn, state, onLeave, onResign, roomName }: GameScr
         {!wide ? <IconButton icon="chat" label="Chat" badge={state.unread > 0 ? Math.min(state.unread, 9) : undefined} onClick={() => setChatOpen(true)} data-testid="chat-toggle" /> : null}
       </Inline>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <OpponentStrip game={game} state={state} nameOfSeat={nameOfSeat} />
-          <div className="relative min-h-60 flex-1 bg-bg">
-            <BoardCanvas game={game} affordable={ctl.affordable} selection={ctl.selection} onPick={ctl.pick} animate={animate} events={game.events} />
-            <MarketList ctl={ctl} view={view} />
-          </div>
-          <ActionDock ctl={ctl} view={view} game={game} lastEvent={lastEvent} turnName={turnName} over={over} onOpenHand={() => setHandOpen(true)} compactHand={!wide} />
-        </section>
+      <div className={cx('flex min-h-0 flex-1', landscape ? 'flex-row' : 'flex-col lg:flex-row')}>
+        {landscape ? (
+          <>
+            {/* landscape phone: the board scrolls in its own column, controls + players scroll in theirs — nothing is clipped */}
+            <section className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-bg" data-testid="board-column">
+              <div className="relative w-full" style={{ aspectRatio: boardAspect(COMPACT_BOUNDS) }}>
+                {board}
+                {market}
+              </div>
+            </section>
+            <aside className="flex min-h-0 w-72 shrink-0 flex-col overflow-y-auto border-l-2 border-line bg-surface" data-testid="controls-column">
+              {dock}
+              {strip}
+            </aside>
+          </>
+        ) : (
+          <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {strip}
+            <div className="relative min-h-60 flex-1 bg-bg">
+              {board}
+              {market}
+            </div>
+            {dock}
+          </section>
+        )}
 
         {wide ? (
           <aside className="flex w-88 shrink-0 flex-col border-l-2 border-line bg-surface">
@@ -162,6 +200,17 @@ export function GameScreen({ conn, state, onLeave, onResign, roomName }: GameScr
           <Text size="sm" tone="muted">
             Room code: <b className="font-pixel text-text">{room.code}</b>
           </Text>
+          <Stack gap={2} data-testid="sound-settings">
+            <Heading level={4} tone="muted">Sound</Heading>
+            <ToggleTile pressed={!sound.prefs.muted} onClick={() => sound.set({ muted: !sound.prefs.muted })} className="!flex-row justify-start gap-2 px-3" data-testid="sound-toggle" aria-label={sound.prefs.muted ? 'Sound is off — turn on' : 'Sound is on — turn off'}>
+              <Icon name={sound.prefs.muted ? 'close' : 'check'} size={16} />
+              <span className="text-sm">{sound.prefs.muted ? 'Sound off' : 'Sound on'}</span>
+            </ToggleTile>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted">Volume {Math.round(sound.prefs.volume * 100)}%</span>
+              <Slider min={0} max={100} step={5} value={Math.round(sound.prefs.volume * 100)} disabled={sound.prefs.muted} aria-valuetext={`${Math.round(sound.prefs.volume * 100)} percent`} onChange={(e) => sound.set({ volume: Number(e.target.value) / 100 })} onPointerUp={sound.preview} onKeyUp={sound.preview} data-testid="volume-slider" />
+            </label>
+          </Stack>
           <Text size="xs" tone="faint">
             Leaving this page does not forfeit — you can come back and resume. After a minute offline the table plays for you; after 10 minutes you forfeit.
           </Text>

@@ -4,8 +4,8 @@ import { snap } from './pixel';
 export const CARD_W = 1;
 export const CARD_H = 1.375; // 11/8
 export const CARD_T = 0.0625; // thickness
-export const COL_STEP = 1.25;
-export const ROW_STEP = 1.625;
+export const COL_STEP = 1.125; // 1/8 unit between cards (tight: phones need every pixel)
+export const ROW_STEP = 1.5;
 export const NOBLE = 1;
 export const GEM_STEP = 1.0;
 export const COLS = 5; // deck + 4 face-up cards
@@ -25,7 +25,7 @@ function tierZ(tier: 1 | 2 | 3): number {
   return snap((2 - tier) * ROW_STEP);
 }
 
-export const NOBLE_Z = snap(-ROW_STEP - 1.5);
+export const NOBLE_Z = snap(-ROW_STEP - CARD_H / 2 - 0.125 - NOBLE / 2);
 export const nobleXs = (n: number): number[] => Array.from({ length: n }, (_, i) => snap((i - (n - 1) / 2) * COL_STEP));
 export const GEM_Z = snap(ROW_STEP + 1.25);
 export const gemX = (i: number): number => snap((i - 2.5) * GEM_STEP + 0);
@@ -34,9 +34,15 @@ export const gemX = (i: number): number => snap((i - 2.5) * GEM_STEP + 0);
 export const BOARD_BOUNDS = {
   minX: -(COLS * COL_STEP) / 2 - 0.25,
   maxX: (COLS * COL_STEP) / 2 + 0.25,
-  minZ: NOBLE_Z - NOBLE / 2 - 0.25,
+  minZ: NOBLE_Z - NOBLE / 2 - 0.125,
   maxZ: GEM_Z + 0.7,
 };
+
+/** Phones: the gem bank lives in the DOM gem bar, so the 3D table drops its token row and the cards get that space. */
+export const COMPACT_BOUNDS = { minX: BOARD_BOUNDS.minX + 0.2, maxX: BOARD_BOUNDS.maxX - 0.2, minZ: BOARD_BOUNDS.minZ, maxZ: tierZ(1) + CARD_H / 2 + 0.25 };
+
+/** width / depth of the board extent (used to size a scrollable canvas). */
+export const boardAspect = (b = BOARD_BOUNDS): number => (b.maxX - b.minX) / (b.maxZ - b.minZ);
 
 /** Distance a perspective camera must be from the board so it fits `aspect`, at a given pitch. */
 export function fitDistance(aspect: number, fovDeg: number, pitchDeg: number, b = BOARD_BOUNDS, margin = 1.2): number {

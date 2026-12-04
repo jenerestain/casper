@@ -56,22 +56,49 @@ export function drawGem(ctx: CanvasRenderingContext2D, x: number, y: number, col
 }
 
 const BONUS_BG: Record<Color, string> = { white: '#4d4a63', blue: '#23407f', green: '#1d6a40', red: '#7e2432', black: '#2b2740' };
+const INK = '#07050f';
 
-/** Cost chip: a coloured plate with a big (3x scale) digit — sized to stay readable at ~60 css px card width. */
-const CHIP = { w: 15, h: 19 };
-function costChip(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string, n: number, darkText: boolean, w = CHIP.w) {
-  px(ctx, x, y, w, CHIP.h, '#07050f');
-  px(ctx, x + 1, y + 1, w - 2, CHIP.h - 2, fill);
-  px(ctx, x + 1, y + 1, w - 2, 2, shade(fill, 0.4));
-  drawText(ctx, String(n), x + Math.floor((w - 7) / 2), y + 3, 3, darkText ? '#07050f' : '#ffffff', darkText ? shade(fill, 0.5) : '#07050f');
+/** 3x5 digit with a 1-texel outline so it stays readable on any plate colour. */
+function outlinedDigit(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, scale: number, fill: string, outline: string) {
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]] as const) drawText(ctx, s, x + dx, y + dy, scale, outline);
+  drawText(ctx, s, x, y, scale, fill);
 }
 
-/** Front of a development card: points (top-left), bonus gem (top-right), big cost chips (bottom-left, two columns). */
+/**
+ * Cost chip: an outlined plate (dark edge + light ring, so white *and* black plates both stand out from the card)
+ * with a big (4x scale = 12x20 texel) digit, plus a small gem glyph when the chip is wide enough (colour-blind aid).
+ */
+const CHIP = { w: 28, h: 28 };
+function costChip(ctx: CanvasRenderingContext2D, pal: Palette, x: number, y: number, color: Color, n: number, w = CHIP.w, h = CHIP.h) {
+  const fill = pal.gems[color];
+  const light = color === 'white';
+  px(ctx, x, y, w, h, INK);
+  px(ctx, x + 1, y + 1, w - 2, h - 2, light ? INK : pal.text);
+  px(ctx, x + 2, y + 2, w - 4, h - 4, fill);
+  px(ctx, x + 2, y + 2, w - 4, 2, shade(fill, light ? -0.08 : 0.35));
+  const gemShade = light ? shade(fill, -0.3) : shade(fill, 0.55);
+  const digitFill = light ? INK : '#ffffff';
+  const digitEdge = light ? shade(fill, 0.5) : INK;
+  const dw = 12;
+  if (w >= 26) {
+    // wide chip: digit + gem side by side
+    const gw = 8;
+    const x0 = x + Math.floor((w - (dw + 2 + gw)) / 2);
+    outlinedDigit(ctx, String(n), x0, y + Math.floor((h - 20) / 2), 4, digitFill, digitEdge);
+    drawGem(ctx, x0 + dw + 2, y + Math.floor((h - 7) / 2), gemShade, 1);
+  } else {
+    // narrow, tall chip: gem on top, digit below
+    drawGem(ctx, x + Math.floor((w - 8) / 2), y + 4, gemShade, 1);
+    outlinedDigit(ctx, String(n), x + Math.floor((w - dw) / 2), y + h - 5 - 20, 4, digitFill, digitEdge);
+  }
+}
+
+/** Front of a development card: points (top-left), bonus gem (top-right), big cost chips (bottom, 2 columns, at most 2 rows). */
 export function drawCardFace(card: Card, pal: Palette): HTMLCanvasElement {
   const [c, ctx] = canvas(CARD_PX.w, CARD_PX.h);
   const { w, h } = CARD_PX;
   const tint = BONUS_BG[card.bonus];
-  px(ctx, 0, 0, w, h, '#07050f');
+  px(ctx, 0, 0, w, h, INK);
   px(ctx, 1, 1, w - 2, h - 2, pal.surface);
   // header band in the bonus colour
   px(ctx, 2, 2, w - 4, 20, tint);
@@ -80,22 +107,19 @@ export function drawCardFace(card: Card, pal: Palette): HTMLCanvasElement {
   for (let y = 23; y < h - 2; y += 2)
     for (let x = 2 + ((y / 2) % 2) * 2; x < w - 2; x += card.tier === 1 ? 6 : card.tier === 2 ? 4 : 3) px(ctx, x, y, 1, 1, shade(pal.surface, 0.08));
   // points
-  if (card.points > 0) drawText(ctx, String(card.points), 5, 4, 3, '#ffffff', '#07050f');
+  if (card.points > 0) drawText(ctx, String(card.points), 5, 4, 3, '#ffffff', INK);
   // bonus gem
   drawGem(ctx, w - 8 * 2 - 5, 4, pal.gems[card.bonus], 2);
-  // cost chips: bottom-up, three per column; only non-zero
+  // cost chips: bottom-up, two per row; only non-zero
   let k = 0;
   for (let i = COLORS.length - 1; i >= 0; i--) {
     const n = card.cost[i] ?? 0;
     if (n === 0) continue;
-    const col = Math.floor(k / 3);
-    const row = k % 3;
-    const color = COLORS[i]!;
-    costChip(ctx, 4 + col * (CHIP.w + 3), h - 4 - CHIP.h - row * (CHIP.h + 2), pal.gems[color], n, color === 'white');
+    const col = k % 2;
+    const row = Math.floor(k / 2);
+    costChip(ctx, pal, 3 + col * (CHIP.w + 2), h - 4 - CHIP.h - row * (CHIP.h + 2), COLORS[i]!, n);
     k++;
   }
-  // tier marker dots, bottom-right
-  for (let t = 0; t < card.tier; t++) px(ctx, w - 7 - t * 4, h - 6, 2, 2, pal.primary);
   return c;
 }
 
@@ -128,12 +152,13 @@ export function drawNobleFace(noble: Noble, pal: Palette): HTMLCanvasElement {
   const crown = ['#.#.#.#', '#######', '#######', '.#####.'];
   crown.forEach((r, ry) => [...r].forEach((ch, rx) => ch === '#' && px(ctx, 25 + rx * 2, 6 + ry * 2, 2, 2, pal.gems.gold)));
   drawText(ctx, String(noble.points), 6, 6, 3, '#ffffff', '#07050f');
-  // requirement chips along the bottom
+  // requirement chips along the bottom: wide (with gem) for one or two, narrow for three
   const reqs = COLORS.map((col, i) => [col, noble.requirement[i] ?? 0] as const).filter(([, n]) => n > 0);
-  const cw = 13;
+  const cw = reqs.length <= 2 ? 28 : 18;
+  const ch = reqs.length <= 2 ? 26 : 35;
   const gap = 2;
   const x0 = Math.round((NOBLE_PX - (reqs.length * cw + (reqs.length - 1) * gap)) / 2);
-  reqs.forEach(([col, n], i) => costChip(ctx, x0 + i * (cw + gap), NOBLE_PX - 6 - CHIP.h, pal.gems[col], n, col === 'white', cw));
+  reqs.forEach(([col, n], i) => costChip(ctx, pal, x0 + i * (cw + gap), NOBLE_PX - 5 - ch, col, n, cw, ch));
   return c;
 }
 

@@ -39,7 +39,7 @@ Pixel-art ("8-bit") UI built from **tokens → primitives → feature components
 |---|---|
 | Layout | `Box`, `Stack`, `Inline`, `Grid`, `Container`, `Divider`, `Spacer`, `VisuallyHidden` |
 | Typography | `Text` (size/tone/weight/pixel/truncate), `Heading` (level 1–4, pixel font) |
-| Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `ToggleTile` (pressable tile with selected state + count badge; `StaticTile` for the inert variant), `Input`, `Select`, `Field` (label + hint/error wiring), `Tabs` (roving tabindex) |
+| Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `ToggleTile` (pressable tile with selected state + count badge; `StaticTile` for the inert variant), `Input`, `Select`, `Field` (label + hint/error wiring), `Slider` (native range, pixel thumb, 44 px hit area), `Tabs` (roving tabindex) |
 | Surfaces | `Card`, `Panel` (title bar + actions), `EmptyState`, `PlayerCard` (player strip panel) |
 | Feedback | `Badge`, `Avatar` (+ presence dot), `Spinner`, `Progress`, `ConnectionBanner`, `ToastProvider`/`useToast` |
 | Overlays | `Modal` (centered / bottom on phones, focus trap, Esc, scroll lock, `dismissible={false}` for mandatory steps), `Sheet` (bottom or right drawer) |
@@ -58,8 +58,19 @@ Game-specific compositions (still built from primitives): `src/features/game/par
 ## Three.js assets (same visual language)
 
 `src/three/` — low-poly geometry (8-sided token cylinders, thin card boxes), **procedural canvas textures** at tiny resolution
-(cards 64×88 with 3×-scale cost chips, nobles 64×64, tokens 24×24, felt 64×64), `NearestFilter`, no mipmaps, `MeshBasicMaterial` for faces (flat/unlit), flat-shaded
+(cards 64×88 with 4×-scale cost digits in outlined chips, nobles 64×64, tokens 24×24, felt 64×64), `NearestFilter`, no mipmaps, `MeshBasicMaterial` for faces (flat/unlit), flat-shaded
 Lambert for tokens and wood. Positions are snapped to a 1/8-unit grid (`snap()`), animations advance in discrete steps at 12 fps
 (`stepped()`), tokens use one `InstancedMesh` per colour, rendering is on-demand (no idle frames) and pixel ratio is capped at 2.
 
-Phone legibility: on portrait screens the board camera is straight top-down and fitted edge to edge (cards ≈ 60 css px wide) and card/noble cost chips are drawn at 3× glyph scale on 64-px-wide textures.
+Phone legibility: on portrait phones the board camera is straight top-down and fitted edge to edge, the 3D token row is hidden (the DOM gem bar is the control) and the
+opponent strip collapses to one line per player (tap for their gems / discounts / reserved cards), so a card is ≈ 60 css px wide at 375 px. Cost chips are plates in the gem
+colour with a dark edge **and** a light ring (white and black costs both stand out), a 12×20-texel digit with a 1-texel outline, and a small gem glyph (colour-blind aid); at most
+two chips per row, two rows. Landscape phones (short viewports) get a scrolling board column + a scrolling controls column instead of squeezing everything into 375 px of height.
+Keyboard focus on the visually hidden market list is mirrored on the table (white frame + lift on the focused card/deck + a caption).
+
+## Sound (`src/audio`)
+
+Original chiptune effects described as data (`sounds.ts`: square / triangle / noise notes), rendered with WebAudio (`engine.ts`; the `AudioContext` is created on the first user
+gesture). `manager.ts` maps **server messages** to sounds (`game.state` events, `chat.message`, `presence`, `room.updated`); `room.snapshot`, `reason: "snapshot"` states and
+versions already seen never play, so a reconnect does not replay anything. Nothing plays while the tab is hidden or muted. Mute + volume live in the table menu and persist in
+`localStorage["casper:sound"]`. See `docs/audio.md`.

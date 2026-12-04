@@ -10,3 +10,4 @@ export * from './overlay';
 export * from './toast';
 export * from './Tabs';
 export * from './tiles';
+export * from './slider';

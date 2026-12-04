@@ -5,7 +5,7 @@ import { BonusCounts, CostPips, GemCounts, MiniCard } from './parts';
 import { GemBar } from './GemBar';
 import type { GameCtl } from './useGameController';
 
-export function ActionDock({ ctl, view, game, lastEvent, turnName, over, onOpenHand, compactHand }: { ctl: GameCtl; view: PublicGameState; game: GameState; lastEvent: string | null; turnName: string | null; over: boolean; onOpenHand: () => void; compactHand: boolean }) {
+export function ActionDock({ ctl, view, game, lastEvent, turnName, over, onOpenHand, compactHand, compact = false }: { ctl: GameCtl; view: PublicGameState; game: GameState; lastEvent: string | null; turnName: string | null; over: boolean; onOpenHand: () => void; compactHand: boolean; compact?: boolean }) {
   const { me, selection, myTurn, phase } = ctl;
   const bank = view.bank;
   const myBonus = me ? bonuses(me) : null;
@@ -34,14 +34,14 @@ export function ActionDock({ ctl, view, game, lastEvent, turnName, over, onOpenH
   const action = gemsToAction(picked, bank);
 
   return (
-    <Box p={3} className="safe-bottom shrink-0 border-t-2 border-line bg-surface max-sm:p-2" data-testid="action-dock">
-      <Stack gap={2} className="max-sm:gap-1.5">
+    <Box p={compact ? 2 : 3} className="safe-bottom shrink-0 border-t-2 border-line bg-surface" data-testid="action-dock">
+      <Stack gap={compact ? 1 : 2}>
         {lastEvent ? (
           <Text size="2xs" tone="faint" truncate data-testid="last-event">
             Last: {lastEvent}
           </Text>
         ) : null}
-        <Text size="sm" tone={myTurn && !over ? 'accent' : 'muted'} aria-live="polite" data-testid="guidance" className="min-h-9 leading-snug">
+        <Text size="sm" tone={myTurn && !over ? 'accent' : 'muted'} aria-live="polite" data-testid="guidance" className={compact ? 'leading-snug' : 'min-h-9 leading-snug'}>
           {guidance}
         </Text>
 

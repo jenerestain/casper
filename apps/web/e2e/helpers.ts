@@ -32,9 +32,9 @@ export async function login(page: Page, username: string) {
   await page.waitForURL('**/lobby');
 }
 
-export async function createRoom(page: Page, name: string): Promise<{ code: string; id: string }> {
+export async function createRoom(page: Page, name: string, maxPlayers = 2): Promise<{ code: string; id: string }> {
   await page.getByTestId('room-name').fill(name);
-  await page.getByTestId('max-players').selectOption('2');
+  await page.getByTestId('max-players').selectOption(String(maxPlayers));
   await page.getByTestId('create-room').click();
   await page.waitForURL('**/room?id=*');
   const code = (await page.getByTestId('room-code').innerText()).trim();
