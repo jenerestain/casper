@@ -96,6 +96,12 @@ remove the `CASPER_PROXY_NETWORK` line and redeploy without the overlay.
    setting and recreate nginx if a dynamically assigned peer address changes.
    nginx uses trusted `X-Forwarded-For` for per-client limits and accepts
    `X-Forwarded-Proto` from the same trusted peer.
+   If the immediate proxy appends another trusted proxy's IP (such as a CDN)
+   to `X-Forwarded-For`, list that proxy's published ranges in
+   `CASPER_TRUSTED_PROXY_CHAIN_CIDRS` (comma-separated). nginx then skips those
+   hops when walking the chain from right to left. Only include proxies that
+   validate the forwarded client address; restrict backend access to the
+   immediate proxy and intentional private bindings.
 3. For the remote script, set `CASPER_DEPLOY_PUBLIC_URL` to the same origin,
    keep the usual bind address and port settings, and redeploy.
 4. At the TLS terminator, route the public host to Casper over HTTP (for the

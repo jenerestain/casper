@@ -17,8 +17,10 @@ services:
       KRATOS_PUBLIC_PORT: ${KRATOS_PUBLIC_PORT:-4433}
       CASPER_API_KEY: ${CASPER_API_KEY:?set CASPER_API_KEY in .env}
       CASPER_TRUSTED_PROXY_CIDR: ${CASPER_TRUSTED_PROXY_CIDR:-127.0.0.1/32}
+      CASPER_TRUSTED_PROXY_CHAIN_CIDRS: ${CASPER_TRUSTED_PROXY_CHAIN_CIDRS:-}
       NGINX_ENVSUBST_FILTER: ^CASPER_|^KRATOS_
     volumes:
+      - ./infra/nginx/15-casper-proxy-chain.sh:/docker-entrypoint.d/15-casper-proxy-chain.sh:ro
       - ./infra/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
     depends_on:
       api: { condition: service_healthy }
