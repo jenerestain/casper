@@ -16,4 +16,4 @@ mod view;
 pub use data::{all_cards, all_nobles};
 pub use engine::{apply, legal_actions, new_game, validate};
 pub use model::*;
-pub use view::{public_view, PublicGameState, PublicPlayer, ReservedView};
+pub use view::{public_view, PublicConfig, PublicGameState, PublicPlayer, ReservedView};

@@ -21,9 +21,17 @@ pub struct PublicPlayer {
     pub prestige: u32,
 }
 
+/// The part of [`GameConfig`] clients may see. The shuffle `seed` is secret: it
+/// reproduces the deck order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicConfig {
+    pub player_count: u8,
+    pub target_score: u8,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicGameState {
-    pub config: GameConfig,
+    pub config: PublicConfig,
     pub viewer: Option<PlayerId>,
     pub players: Vec<PublicPlayer>,
     pub bank: Tokens,
@@ -60,7 +68,10 @@ pub fn public_view(state: &GameState, viewer: Option<PlayerId>) -> PublicGameSta
         })
         .collect();
     PublicGameState {
-        config: state.config.clone(),
+        config: PublicConfig {
+            player_count: state.config.player_count,
+            target_score: state.config.target_score,
+        },
         viewer,
         players,
         bank: state.bank,
