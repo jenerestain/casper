@@ -1,0 +1,12 @@
+services:
+  nginx:
+    networks:
+      default: {}
+      proxy:
+        aliases:
+          - casper-nginx
+
+networks:
+  proxy:
+    name: ${CASPER_PROXY_NETWORK:?set CASPER_PROXY_NETWORK to an existing Docker network}
+    external: true
