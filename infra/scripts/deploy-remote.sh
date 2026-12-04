@@ -20,6 +20,15 @@ if [[ ! $bind =~ ^$octet\.$octet\.$octet\.$octet$ ]] ||
   exit 1
 fi
 
+origin=http://$bind:$port
+if [[ -n ${CASPER_DEPLOY_PUBLIC_URL:-} ]]; then
+  if [[ ! $CASPER_DEPLOY_PUBLIC_URL =~ ^https://[[:alnum:].-]+(:[1-9][0-9]{0,4})?$ ]]; then
+    echo "Set CASPER_DEPLOY_PUBLIC_URL to an HTTPS origin without a path or trailing slash." >&2
+    exit 1
+  fi
+  origin=$CASPER_DEPLOY_PUBLIC_URL
+fi
+
 cd "$(dirname "$0")/../.."
 revision=$(git rev-parse HEAD)
 remote_script=$(cat <<'REMOTE'
@@ -28,8 +37,12 @@ path=$1
 port=$2
 revision=$3
 bind=$4
+origin=$5
 docker compose version
-origin=http://$bind:$port
+dev_flag=--dev
+if [[ $origin == https://* ]]; then
+  dev_flag=
+fi
 
 mkdir -p "$path/releases"
 cd "$path"
@@ -54,18 +67,28 @@ if [[ ! -e .env ]]; then
     sed -i -e "s|^CASPER_BIND_ADDR=.*|CASPER_BIND_ADDR=$bind|" \
            -e "s|^CASPER_HTTP_PORT=.*|CASPER_HTTP_PORT=$port|" \
            -e "s|^CASPER_PUBLIC_URL=.*|CASPER_PUBLIC_URL=$origin|" \
-           -e 's|^KRATOS_DEV_FLAG=.*|KRATOS_DEV_FLAG=--dev|' "$stage/.env"
+           -e "s|^KRATOS_DEV_FLAG=.*|KRATOS_DEV_FLAG=$dev_flag|" "$stage/.env"
     mv -- "$stage/.env" .env
   )
 fi
 
-for setting in "CASPER_BIND_ADDR=$bind" "CASPER_HTTP_PORT=$port" "CASPER_PUBLIC_URL=$origin" "KRATOS_DEV_FLAG=--dev"; do
+for setting in "CASPER_BIND_ADDR=$bind" "CASPER_HTTP_PORT=$port" "CASPER_PUBLIC_URL=$origin"; do
   if ! grep -Fxq -- "$setting" .env; then
     echo "Update $PWD/.env to match $setting before deploying." >&2
     exit 1
   fi
   export "$setting"
 done
+if [[ $dev_flag == --dev ]]; then
+  if ! grep -Fxq 'KRATOS_DEV_FLAG=--dev' .env; then
+    echo "Set KRATOS_DEV_FLAG=--dev in $PWD/.env for HTTP deployment." >&2
+    exit 1
+  fi
+elif grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?KRATOS_DEV_FLAG[[:blank:]]*=[[:blank:]]*[^[:blank:]#]' .env; then
+  echo "Remove KRATOS_DEV_FLAG from $PWD/.env (or leave it empty) for HTTPS deployment." >&2
+  exit 1
+fi
+export KRATOS_DEV_FLAG=$dev_flag
 
 if [[ ! -d $release ]]; then
   mv -- "$stage" "$release"
@@ -81,5 +104,5 @@ echo "Casper ($revision): $origin"
 REMOTE
 )
 
-printf -v remote_command 'bash -c %q -- %q %q %q %q' "$remote_script" "$path" "$port" "$revision" "$bind"
+printf -v remote_command 'bash -c %q -- %q %q %q %q %q' "$remote_script" "$path" "$port" "$revision" "$bind" "$origin"
 git archive "$revision" | ssh -o BatchMode=yes -- "$host" "$remote_command"

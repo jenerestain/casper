@@ -15,12 +15,33 @@ upstream casper_web   { server web:${CASPER_WEB_PORT}; keepalive 16; }
 
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 
+# Match the original TCP peer, even after real_ip restores the client address.
+geo $realip_remote_addr $trusted_proxy {
+    default 0;
+    ${CASPER_TRUSTED_PROXY_CIDR} 1;
+}
+
+map "$trusted_proxy:$http_x_forwarded_proto" $forwarded_proto {
+    default   $scheme;
+    "1:http"  http;
+    "1:https" https;
+}
+
+map $http_host $forwarded_host {
+    default $http_host;
+    ''      $host;
+}
+
 server {
     listen 80;
     server_name _;
     client_max_body_size 128k;
     server_tokens off;
     access_log /var/log/nginx/access.log casper;   # overrides the default format that logs the query string
+
+    set_real_ip_from ${CASPER_TRUSTED_PROXY_CIDR};
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
 
     # Security headers. nginx drops inherited add_header directives in any location that sets its
     # own, so /casper-config.js repeats them below. `script-src 'unsafe-inline'`: the Astro build
@@ -50,10 +71,12 @@ server {
         proxy_pass http://casper_kratos/;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Host $host;
+        proxy_set_header Host $forwarded_host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header Forwarded "";
         proxy_set_header Cookie $http_cookie;
     }
 
@@ -65,11 +88,13 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
+        proxy_set_header Host $forwarded_host;
         proxy_set_header Origin $http_origin;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header Forwarded "";
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
@@ -82,10 +107,12 @@ server {
         proxy_pass http://casper_api;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Host $host;
+        proxy_set_header Host $forwarded_host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header Forwarded "";
         proxy_read_timeout 30s;
     }
 
@@ -95,10 +122,12 @@ server {
         proxy_pass http://casper_api;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Host $host;
+        proxy_set_header Host $forwarded_host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header Forwarded "";
         proxy_read_timeout 30s;
     }
 
@@ -108,8 +137,10 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Host $forwarded_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $forwarded_host;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header Forwarded "";
     }
 }

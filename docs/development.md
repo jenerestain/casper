@@ -24,14 +24,15 @@ make smoke                     # curl checks through nginx
 
 ## Play from your phone or another device
 
-Three settings in `.env` determine whether another device can log in and
+These settings in `.env` determine whether another device can log in and
 connect. The API prints the effective WebSocket origin allowlist at startup
 (`docker compose logs api | grep -i origin`).
 
 | Setting | What to put there |
 | --- | --- |
 | `CASPER_BIND_ADDR` | The address nginx listens on. `127.0.0.1` means this machine only; `0.0.0.0` means all interfaces. For a private game, use the host's LAN or tailnet IP. |
-| `CASPER_PUBLIC_URL` | The exact origin you open in the browser: scheme, host, and port, with no path or trailing slash (for example, `http://game.example.test:8088`). The API checks WebSocket upgrades against this origin, and Kratos uses it for redirects and cookie scope. A mismatch can cause `403 origin_not_allowed` or a login redirect to the wrong host. |
+| `CASPER_PUBLIC_URL` | The exact origin you open in the browser: scheme, host, and port, with no path or trailing slash (for example, `http://game.example.test:8088`). Kratos uses it for browser flows, redirects, and cookie scope. |
+| `ALLOWED_ORIGINS` | Optional comma-separated WebSocket origin allowlist. Defaults to `CASPER_PUBLIC_URL`; a mismatch can cause `403 origin_not_allowed`. Adding an origin does not change Kratos's browser URL. |
 | `KRATOS_DEV_FLAG` | For plain HTTP on a non-localhost address, set `--dev` so Kratos issues HTTP-compatible cookies. For HTTPS behind a TLS terminator, leave it empty and use `https://` in `CASPER_PUBLIC_URL`. |
 
 After changing the settings, run `docker compose up -d --build` to recreate
@@ -52,12 +53,14 @@ from the checkout:
 | `CASPER_DEPLOY_PATH` | Absolute installation directory on the remote host. |
 | `CASPER_DEPLOY_BIND_ADDR` | IPv4 address assigned to the remote host, such as its LAN or tailnet IP. Use an address reachable by the players. |
 | `CASPER_DEPLOY_PORT` | TCP port for Casper; choose a free port on the first deploy. |
+| `CASPER_DEPLOY_PUBLIC_URL` | Optional HTTPS origin for a tunnel or reverse proxy. Without it the script uses `http://<bind-address>:<port>`. |
 
 The script sends the committed `HEAD` over SSH, builds only the `casper` Compose
 project, and waits for it to become healthy. The first deploy creates a remote
 `.env` with fresh secrets; later deploys reuse it and the database volumes.
 
-Open `http://<bind-address>:<port>` from a device that can reach the host.
+For a direct deployment, open `http://<bind-address>:<port>` from a device
+that can reach the host.
 This HTTP development deployment binds to the chosen IPv4 address and uses
 Kratos `--dev` for HTTP-compatible cookies. If clipboard access is unavailable,
 enter the room code manually. If the IP or port changes, update the bind address,
@@ -77,14 +80,30 @@ docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d --build
 
 Point the tunnel resource at **`casper-nginx:80`** over HTTP. Only Casper's
 nginx joins the external network; it also keeps its normal host port binding
-and its connection to the private Casper network. nginx rate limits use the
-connecting peer address, so forwarded users share the tunnel peer's limit.
+and its connection to the private Casper network. To disconnect the tunnel,
+remove the `CASPER_PROXY_NETWORK` line and redeploy without the overlay.
 
-The overlay sets up connectivity. Browser login and WebSockets still use
-`CASPER_PUBLIC_URL`; for a public HTTPS origin, configure the game's public
-URL and Kratos for HTTPS as described above. The remote development script
-expects a plain HTTP origin. To disconnect the tunnel, remove the
-`CASPER_PROXY_NETWORK` line and redeploy without the overlay.
+### Behind a tunnel / reverse proxy with HTTPS
+
+1. In the deployment `.env`, set `CASPER_PUBLIC_URL=https://game.example.test`
+   (use your public origin) and remove `KRATOS_DEV_FLAG` or leave it empty.
+   Kratos uses that HTTPS origin for browser flows and sends Secure, host-only
+   cookies with `SameSite=Lax`. Browser sign-in uses the public origin, even if
+   the direct HTTP port is still reachable.
+2. Set `CASPER_TRUSTED_PROXY_CIDR` to the TCP peer that forwards traffic to
+   nginx, preferably its address as a `/32` (IPv4) or `/128` (IPv6).
+   Use a subnet only if it is dedicated to trusted proxies. Update the
+   setting and recreate nginx if a dynamically assigned peer address changes.
+   nginx uses trusted `X-Forwarded-For` for per-client limits and accepts
+   `X-Forwarded-Proto` from the same trusted peer.
+3. For the remote script, set `CASPER_DEPLOY_PUBLIC_URL` to the same origin,
+   keep the usual bind address and port settings, and redeploy.
+4. At the TLS terminator, route the public host to Casper over HTTP (for the
+   Docker overlay, `http://casper-nginx:80`). Preserve the public `Host`,
+   forward `X-Forwarded-Proto: https`, and have the trusted proxy chain set or
+   append the true client to `X-Forwarded-For`. Enable WebSocket upgrades on
+   `/api/ws`. For a public game, allow unauthenticated access at the gateway
+   so Casper can handle player sign-in itself.
 
 ## Develop and test
 

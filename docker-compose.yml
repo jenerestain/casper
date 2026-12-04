@@ -16,6 +16,7 @@ services:
       CASPER_WEB_PORT: ${CASPER_WEB_PORT:-3001}
       KRATOS_PUBLIC_PORT: ${KRATOS_PUBLIC_PORT:-4433}
       CASPER_API_KEY: ${CASPER_API_KEY:?set CASPER_API_KEY in .env}
+      CASPER_TRUSTED_PROXY_CIDR: ${CASPER_TRUSTED_PROXY_CIDR:-127.0.0.1/32}
       NGINX_ENVSUBST_FILTER: ^CASPER_|^KRATOS_
     volumes:
       - ./infra/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
@@ -39,7 +40,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_APP_USER:-casper}:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD}@postgres-app:5432/${POSTGRES_APP_DB:-casper}
       API_KEY: ${CASPER_API_KEY:?set CASPER_API_KEY in .env}
       KRATOS_PUBLIC_URL: http://kratos:${KRATOS_PUBLIC_PORT:-4433}
-      ALLOWED_ORIGINS: ${CASPER_PUBLIC_URL:-http://localhost:8088}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-${CASPER_PUBLIC_URL:-http://localhost:8088}}
       RECONNECT_GRACE_SECS: ${RECONNECT_GRACE_SECS:-180}
       ABANDON_AFTER_SECS: ${ABANDON_AFTER_SECS:-900}
       TURN_TIMEOUT_SECS: ${TURN_TIMEOUT_SECS:-0}
