@@ -20,6 +20,17 @@ resolver_timeout 3s;
 
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 
+# --- error handling ---------------------------------------------------------------------------------
+# Page routes get a (generous) per-IP rate limit; hashed build assets are exempt (empty key = unlimited).
+map $uri $casper_page_key { ~^/_astro/ ''; default $binary_remote_addr; }
+limit_req_zone $casper_page_key zone=casper_page:10m rate=20r/s;
+# Maintenance mode: CASPER_MAINTENANCE=1 (recreate nginx) answers every route with 503 + the maintenance page.
+map "" $casper_maintenance { default "${CASPER_MAINTENANCE}"; }
+map $casper_maintenance $casper_503_page { "1" maintenance.html; default 503.html; }
+# Clients that explicitly ask for JSON get JSON errors (Kratos flow fetches); navigations get the HTML page.
+map $http_accept $casper_wants_json { default 0; ~*application/json 1; }
+map $status $casper_retry_after { 502 10; 503 10; 504 10; default ''; }
+
 # Match the original TCP peer, even after real_ip restores the client address.
 geo $realip_remote_addr $trusted_proxy {
     default 0;
@@ -54,6 +65,19 @@ server {
     server_tokens off;
     access_log /var/log/nginx/access.log casper;   # overrides the default format that logs the query string
 
+    # limit_req / limit_conn rejections are 429 (nginx's default is 503) so clients can tell "slow down" from "down".
+    limit_req_status 429;
+    limit_conn_status 429;
+
+    # Edge error pages: static, served by *this* nginx (the files are mounted into it), so they still work
+    # when web, api or kratos are down. Status codes are preserved (no `=`). Page routes only: /api/* locations
+    # override these with JSON (error-api.conf) and /.ory/ picks JSON or HTML by Accept.
+    error_page 429 /_edge/429.html;
+    error_page 502 /_edge/502.html;
+    error_page 503 /_edge/$casper_503_page;
+    error_page 504 /_edge/504.html;
+    include /etc/nginx/casper-error-locations.conf;
+
     set_real_ip_from ${CASPER_TRUSTED_PROXY_CIDR};
     include /etc/nginx/casper-proxy-chain.conf;
     real_ip_header X-Forwarded-For;
@@ -69,6 +93,17 @@ server {
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'self'; frame-ancestors 'none'" always;
 
     location = /healthz { access_log off; default_type text/plain; return 200 "ok\n"; }
+
+    # The generated pages and their css/js/font (infra/nginx/errors). Not proxied, not rate limited.
+    location ^~ /_edge/ {
+        root /usr/share/nginx/casper;
+        add_header Cache-Control "no-store" always;
+        add_header Retry-After $casper_retry_after always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy same-origin always;
+        add_header X-Frame-Options DENY always;
+        add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'" always;
+    }
 
     # Runtime config for the browser app (not baked into the bundle, no rebuild to rotate).
     # NOTE: the key is therefore readable by anyone who can load the site; see docs/architecture.md.
@@ -89,6 +124,11 @@ server {
     # Kratos public API under the same origin => first-party cookies.
     location /.ory/ {
         limit_req zone=casper_auth burst=20 nodelay;
+        error_page 429 = @auto_429;
+        error_page 502 = @auto_502;
+        error_page 503 = @auto_503;
+        error_page 504 = @auto_504;
+        if ($casper_maintenance) { return 503; }
         rewrite ^/\.ory/(.*)$ /$1 break;   # strip the prefix (a variable proxy_pass cannot carry a URI)
         proxy_pass $casper_kratos;
         proxy_http_version 1.1;
@@ -105,7 +145,7 @@ server {
     # WebSocket endpoint (long-lived).
     location = /api/ws {
         limit_conn casper_ws 20;
-        limit_conn_status 429;
+        include /etc/nginx/casper-error-api.conf;
         proxy_pass $casper_api;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -124,7 +164,7 @@ server {
 
     location = /api/ws/ticket {
         limit_req zone=casper_ticket burst=10 nodelay;
-        limit_req_status 429;
+        include /etc/nginx/casper-error-api.conf;
         proxy_pass $casper_api;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -141,6 +181,7 @@ server {
     location = /api/me/avatar {
         client_max_body_size 2560k;
         limit_req zone=casper_auth burst=5 nodelay;
+        include /etc/nginx/casper-error-api.conf;
         proxy_pass $casper_api;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -156,6 +197,7 @@ server {
     # REST API. The API key is NOT injected here: clients must send X-Api-Key themselves.
     location /api/ {
         limit_req zone=casper_api burst=60 nodelay;
+        include /etc/nginx/casper-error-api.conf;
         proxy_pass $casper_api;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -170,6 +212,8 @@ server {
 
     # Web app (Astro static build, served by the `web` container).
     location / {
+        limit_req zone=casper_page burst=60 nodelay;
+        if ($casper_maintenance) { return 503; }
         proxy_pass $casper_web;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;

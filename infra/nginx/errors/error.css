@@ -1,0 +1,45 @@
+/* Edge error pages: self-contained (served by the public nginx, works while web/api/kratos are down).
+   Mirrors the design tokens in apps/web/src/styles/global.css; keep the two in sync (see DESIGN_SYSTEM.md). */
+@font-face { font-family: 'Press Start 2P'; src: url('/_edge/press-start-2p.woff2') format('woff2'); font-display: swap; }
+:root {
+  --color-bg: #110f1d; --color-surface: #1b1730; --color-surface-3: #332a5c; --color-line: #43387a;
+  --color-text: #f3effd; --color-muted: #aaa1cf; --color-faint: #756c9e;
+  --color-primary: #b79cff; --color-primary-strong: #9a7bff; --color-on-primary: #1a1230; --color-accent: #6ef0c2;
+  --color-danger: #ff6b81; --color-warning: #ffc857; --color-info: #6fc3ff;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { background: var(--color-bg); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 1.5rem 1rem; color: var(--color-text); background: var(--color-bg);
+  font: 1rem/1.5rem ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background-image: linear-gradient(rgb(255 255 255 / 0.03) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / 0.03) 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent); }
+.wrap { width: 100%; max-width: 28rem; display: flex; flex-direction: column; align-items: center; gap: 1.25rem; text-align: center; }
+.brand { display: inline-flex; align-items: center; gap: .75rem; color: var(--color-primary); text-decoration: none; border-radius: 4px; font: 1rem/1 'Press Start 2P', ui-monospace, monospace; }
+.brand svg { width: 28px; height: 28px; }
+.ghost { width: min(168px, 60vw); height: auto; animation: float 2.4s steps(4, end) infinite; }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+.code { margin: 0; font: 1.75rem/1.25 'Press Start 2P', ui-monospace, monospace; }
+.tone-danger .code { color: var(--color-danger); } .tone-warning .code { color: var(--color-warning); } .tone-info .code { color: var(--color-info); }
+h1 { margin: .75rem 0 0; font: 1.1rem/1.5 'Press Start 2P', ui-monospace, monospace; font-weight: 400; outline: none; }
+.msg { margin: .75rem 0 0; color: var(--color-muted); max-width: 65ch; }
+.status { margin: 0; color: var(--color-muted); font-size: .875rem; }
+.actions { display: flex; flex-direction: column; gap: .75rem; width: 100%; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 3.25rem; padding: 0 1.5rem; width: 100%;
+  border: 2px solid var(--color-line); border-radius: 4px; background: var(--color-surface-3); color: var(--color-text);
+  font: .7rem/1 'Press Start 2P', ui-monospace, monospace; text-decoration: none; cursor: pointer; box-shadow: 0 2px 0 0 #07050f;
+}
+.btn.primary { background: var(--color-primary); color: var(--color-on-primary); border-color: var(--color-primary-strong); }
+.btn:active { transform: translateY(2px); box-shadow: none; }
+details { width: 100%; text-align: left; }
+summary { min-height: 2.75rem; padding: .5rem 0; text-align: center; cursor: pointer; color: var(--color-muted); font-size: .75rem; }
+.detail { background: var(--color-bg); border: 2px solid var(--color-line); border-radius: 8px; padding: .75rem; color: var(--color-muted); font: .75rem/1.125rem ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-word; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (min-width: 640px) { .actions { flex-direction: row; justify-content: center; } .btn { width: auto; min-width: 11rem; } .code { font-size: 2.25rem; } h1 { font-size: 1.25rem; } }
+@media (max-height: 480px) and (orientation: landscape) { body { justify-content: flex-start; } .ghost { width: 96px; } .wrap { gap: .75rem; } }
+@media (prefers-reduced-motion: reduce) { .ghost { animation: none; } }

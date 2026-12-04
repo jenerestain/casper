@@ -20,10 +20,16 @@ services:
       CASPER_MAIL_ENABLED: ${KRATOS_COURIER_SMTP_URI:+1}
       CASPER_TRUSTED_PROXY_CIDR: ${CASPER_TRUSTED_PROXY_CIDR:-127.0.0.1/32}
       CASPER_TRUSTED_PROXY_CHAIN_CIDRS: ${CASPER_TRUSTED_PROXY_CHAIN_CIDRS:-}
+      # "1" = maintenance mode: every route answers 503 with the maintenance page (JSON for /api). Recreate nginx to toggle.
+      CASPER_MAINTENANCE: ${CASPER_MAINTENANCE:-0}
       NGINX_ENVSUBST_FILTER: ^CASPER_|^KRATOS_
     volumes:
       - ./infra/nginx/15-casper-proxy-chain.sh:/docker-entrypoint.d/15-casper-proxy-chain.sh:ro
       - ./infra/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      # Edge error pages live in the nginx container itself so they are served even when web/api/kratos are down.
+      - ./infra/nginx/error-locations.conf:/etc/nginx/casper-error-locations.conf:ro
+      - ./infra/nginx/error-api.conf:/etc/nginx/casper-error-api.conf:ro
+      - ./infra/nginx/errors:/usr/share/nginx/casper/_edge:ro
     depends_on:
       api: { condition: service_healthy, restart: true }
       kratos: { condition: service_healthy, restart: true }
