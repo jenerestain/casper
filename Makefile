@@ -19,5 +19,6 @@ smoke:         ## curl checks against the running compose stack
 	./infra/scripts/smoke.sh
 web-check:     ## typecheck + lint + unit tests + build of apps/web
 	cd apps/web && npm ci && npm run typecheck && npm run lint && npm test && npm run build
-e2e:           ## Playwright against the running compose stack (rebuild web first: docker compose up -d --build web)
-	cd apps/web && npx playwright test
+e2e:           ## Playwright against the running compose stack (rebuild web first: docker compose up -d --build web); starts/stops a throwaway SMTP catcher for the recovery test
+	./infra/scripts/mail-catcher.sh up
+	cd apps/web && npx playwright test; st=$$?; cd ../.. && ./infra/scripts/mail-catcher.sh down; exit $$st

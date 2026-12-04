@@ -476,9 +476,17 @@ async fn profile_changes_are_broadcast_to_the_room_and_kratos_traits_sync() {
     assert_eq!(st, 200);
 
     // bob listens on the room channel
-    let mut req = format!("ws://{}/api/ws?api_key={KEY}", h.addr)
-        .into_client_request()
-        .unwrap();
+    let (st, tk) = h
+        .json("bob", "POST".parse().unwrap(), "/ws/ticket", None)
+        .await;
+    assert_eq!(st, 200, "{tk}");
+    let mut req = format!(
+        "ws://{}/api/ws?ticket={}",
+        h.addr,
+        tk["ticket"].as_str().unwrap()
+    )
+    .into_client_request()
+    .unwrap();
     req.headers_mut()
         .insert("Cookie", "ory_kratos_session=bob".parse().unwrap());
     let (mut ws, _) = connect_async(req).await.unwrap();
@@ -515,11 +523,8 @@ async fn profile_changes_are_broadcast_to_the_room_and_kratos_traits_sync() {
     let member = |v: &Value, name: &str| {
         v["payload"]["room"]["members"]
             .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["username"] == name)
-            .cloned()
-            .unwrap()
+            .and_then(|ms| ms.iter().find(|m| m["username"] == name).cloned())
+            .unwrap_or(Value::Null)
     };
 
     // avatar change -> room.updated with the new avatar version

@@ -11,7 +11,7 @@ browser ──► nginx (only published port: ${CASPER_BIND_ADDR}:${CASPER_HTTP_
 api ──► postgres-app   (users/profiles, rooms, games, action log, chat)
 api ──► kratos /sessions/whoami (forward the caller's cookie / bearer token)
 kratos ──► postgres-auth  (identities, sessions; separate instance & volume)
-kratos ──► mailslurper    (optional profile `mail`)
+kratos ──► external SMTP (optional, KRATOS_COURIER_SMTP_URI; unset = mails are queued, never delivered)
 ```
 
 Only nginx publishes a port; bind it to a Tailscale address later by setting `CASPER_BIND_ADDR`.
@@ -26,6 +26,7 @@ Only nginx publishes a port; bind it to a Tailscale address later by setting `CA
 * **Disconnect policy.** See `docs/protocol.md` §5 (grace 180 s → away: turns skipped by `rules::skip_turn` → forfeit after 900 s via `rules::forfeit`; optional `TURN_TIMEOUT_SECS` skip for idle connected players).
 * **Abuse limits.** Per-socket token buckets (5 msg/s burst 10; chat 1/s burst 5 → close 1008), bounded outbox (256, full ⇒ close 1013), nginx `limit_conn` 20 per IP on `/api/ws`. `room.resume` re-checks the Kratos session. Request logs record the path only (the WS `?api_key=` never reaches logs). One active room per user is enforced under a per-user advisory lock.
 * **Security headers.** nginx sets CSP (`default-src 'self'`, `connect-src 'self'`, `frame-ancestors 'none'`, …) + nosniff/Referrer-Policy/X-Frame-Options on every response including `/casper-config.js`. `script-src` additionally allows `'unsafe-inline'` because the Astro build emits two inline island-bootstrap scripts.
+* **Accounts and avatars.** Username/email/password are Kratos traits changed through its settings flow (privileged-session re-login handled by the page); the app profile mirrors the traits on the next authenticated request and re-broadcasts `room.updated`. Profile pictures are server-processed 64×64 PNGs stored as `bytea` in the app Postgres (small, transactional with the profile, no extra volume to back up), versioned (`avatar_v`) and served with ETag/immutable caching under a read-only capability token because `<img>` cannot send the API key. Details: `docs/protocol.md` §8, `docs/account.md`.
 * **Hidden information.** The shuffle seed lives only in the stored game state; `public_view` exposes `PublicConfig` (no seed, no deck order); spectators (`you_seat: null`) get the view with no private information.
 * **No in-memory game cache.** Every action reloads the row; simple and restart-safe, fine for 2–4 player turn-based games.
 
@@ -40,7 +41,7 @@ Only nginx publishes a port; bind it to a Tailscale address later by setting `CA
 | `middleware/` | `api_key` (global guard), `auth` (`AuthUser` extractor) | middleware |
 | `controllers/` | thin HTTP handlers: extract → validate → service → JSON | controllers |
 | `validators/` | pure input validation → normalised values / `validation_failed` | validators |
-| `services/` | business logic (`room_service`, `game_service`, `chat_service`, `profile_service`, `auth_service`, `engine` adapter) | services |
+| `services/` | business logic (`room_service`, `game_service`, `chat_service`, `profile_service`, `avatar_service`, `auth_service`, `engine` adapter) | services |
 | `repositories/` | all SQL (`&mut PgConnection` fns, transaction-friendly) | models/query layer |
 | `models/` | row/DTO structs | models |
 | `exceptions/` | `AppError` → HTTP/WS error body | exception handler |
@@ -59,7 +60,7 @@ crates/rules               game rules engine (separate owner)
 apps/api                   Axum API (+ Dockerfile, migrations, tests)
 apps/web                   Astro + React islands + Tailwind v4 + Three.js frontend (+ Dockerfile, vitest, Playwright e2e)
 infra/nginx|kratos|postgres|scripts
-docker-compose.yml         full stack; docker-compose.dev.yml = dev extras (mailslurper UI)
+docker-compose.yml         full stack (no mail service; see docs/account.md for SMTP and the throwaway test catcher)
 docs/                      protocol.md (client contract), architecture.md
 ```
 
@@ -68,6 +69,7 @@ docs/                      protocol.md (client contract), architecture.md
 * Unit tests live next to the code (`config`, `validators`, `exceptions`, `services::engine`, `ws::{protocol,hub}`, `middleware`).
 * `apps/api/tests/ws_flow.rs`: boots the real app against Postgres with a mock Kratos `/sessions/whoami`; covers REST guards, two clients playing, idempotent retries, chat, disconnect → resume with missed chat, restart restore, skip and forfeit of an absent player, turn timeout, non-member access (403), blind-reserve redaction, concurrent actions, chat validation, rate limiting, session revocation and one-room-per-user races.
 * `make test` starts a throwaway Postgres container and runs `cargo test --workspace -- --include-ignored`. The DB tests are `#[ignore]`d, so a plain `cargo test` never reports a green run that exercised nothing; run directly without `TEST_DATABASE_URL` they fail loudly.
+* `apps/api/tests/account_flow.rs` (same harness idea, mock Kratos with editable traits): avatars, authorisation, broadcast, trait sync.
 * `make smoke` curls the running compose stack through nginx.
 
 ## Web app (`apps/web`)

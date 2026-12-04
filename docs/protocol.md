@@ -22,7 +22,7 @@ Base `/.ory`. Identity traits: `{ email, username }` (username 3–24 chars `[A-
 2. SPA page loads `GET /.ory/self-service/registration/flows?id=<id>` (`Accept: application/json`) → flow JSON with `ui.action`, `ui.method`, `ui.nodes`; render inputs from `ui.nodes`, POST the form (including the `csrf_token` hidden node) to `ui.action`. A successful registration immediately creates a session (cookie) and redirects to `/`.
 3. `GET /.ory/sessions/whoami` tells the client if it is logged in (401 otherwise).
 4. Logout: `GET /.ory/self-service/logout/browser` → JSON `{logout_url}`; navigate to it.
-5. Settings/recovery/verification pages: `/auth/settings|recovery|verification` (same flow pattern).
+5. Recovery/verification pages: `/auth/recovery|verification` (same flow pattern); account settings live at `/settings` (Kratos `settings.ui_url`; the old `/auth/settings` redirects there). Details of the settings and recovery flows: `docs/account.md`.
 
 Non-browser clients can use the `…/api` flow variants and `Authorization: Bearer` (used by `infra/scripts/smoke.sh`).
 
@@ -62,6 +62,11 @@ Bodies that fail JSON parsing at the HTTP layer (malformed JSON/wrong content-ty
 | `illegal_action` | 422 | rules rejected it; `details.reason` is the rules error tag (e.g. `cannot_afford`, `wrong_phase`, `not_your_turn`, `invalid_action: …`) |
 | `not_in_room` (WS) | 409 | send `room.resume` first |
 | `bad_envelope` / `unsupported_version` / `unknown_type` / `bad_payload` (WS) | 400 | malformed frame / `v` ≠ 1 / unknown `type` / payload doesn't match |
+| `avatar_too_large` | 413 | upload over 2 MB (also when the body exceeds the route limit) |
+| `avatar_unsupported_type` | 415 | not PNG/JPEG/WebP by magic bytes (GIF, SVG, HTML, … are refused whatever `Content-Type` says) |
+| `avatar_unreadable` | 422 | right magic bytes but corrupt, or decoded dimensions > 4096 px |
+| `invalid_avatar_token` | 401 | `GET /api/avatars/*` without the right `t` |
+| `avatar_not_found` | 404 | no picture / unknown preset |
 | `internal` | 500 | |
 
 ## 3. REST
@@ -72,7 +77,13 @@ All responses are JSON objects. 2xx bodies below; errors per §2. `{id}` is a ro
 |---|---|---|---|
 | `GET /api/health` | – | `200 {status:"ok"\|"degraded", db, version, protocol:1}` | no key/session needed |
 | `GET /api/me` | – | `{ profile }` | creates profile on first call |
-| `PATCH /api/me` | `{display_name}` (1–32 chars) | `{ profile }` | |
+| `GET /api/me` also returns | – | `{ profile, avatar_token }` | `avatar_token`: read-only capability for `<img>` URLs, see §8 (same field on every `/api/me*` response) |
+| `PATCH /api/me` | `{display_name}` (1–32 chars) | `{ profile, avatar_token }` | own profile only (no id in the path); broadcasts `room.updated` to the caller's rooms |
+| `PUT /api/me/avatar` | raw image bytes (`Content-Type` image/png, image/jpeg or image/webp; ≤ 2 MB) | `{ profile, avatar_token }` | validated by magic bytes (the claimed type is ignored), decoded, centre-cropped, shrunk and posterised to a 64×64 pixel-art PNG, metadata dropped; stored in Postgres; see §8 |
+| `POST /api/me/avatar/preset` | `{preset: 1..8}` | `{ profile, avatar_token }` | generated pixel sprite as avatar |
+| `DELETE /api/me/avatar` | – | `{ profile, avatar_token }` | back to initials (`avatar_v` 0) |
+| `GET /api/avatars/{profile_id}?v=<avatar_v>&t=<avatar_token>` | – | `image/png` | **no `X-Api-Key`/cookie** (an `<img>` cannot send headers): authorised by `t`; `ETag`, `If-None-Match` → 304; `Cache-Control: private, max-age=31536000, immutable` when `v` is the current version, `no-cache` otherwise; 404 `avatar_not_found` without a picture |
+| `GET /api/avatars/presets/{1..8}?t=<avatar_token>` | – | `image/png` | the preset sprites (for the picker) |
 | `GET /api/rooms?status=lobby` | – | `{ rooms: RoomSummary[] }` | `status` ∈ lobby (default), playing, finished; newest first, max 100 |
 | `POST /api/rooms` | `{name (1–40), max_players (2–4, default 4)}` | `201 {room: RoomDetail}` | caller becomes host + member; `409 already_in_room` |
 | `POST /api/rooms/join` | `{code}` (6 chars, case-insensitive) | `{room}` | |
@@ -89,7 +100,7 @@ Joining/leaving/starting via REST is the **only** way to change membership; WebS
 ### Types
 
 ```ts
-type Profile = { id, username, display_name, email?, created_at }          // email only on /api/me
+type Profile = { id, username, display_name, avatar_v, email?, created_at }  // email only on /api/me; avatar_v 0 = no picture
 type RoomSummary = { id, name, host_id, host_name, max_players, player_count, status, created_at }
 type RoomDetail = {
   id, code, name, host_id, max_players,
@@ -97,8 +108,8 @@ type RoomDetail = {
   game_id: string|null, created_at, updated_at,
   members: Member[]                                                       // ordered by seat, then join time
 }
-type Member = { user_id, username, display_name, seat: number|null, presence: 'present'|'away'|'forfeited', joined_at }
-type ChatMessage = { id: number, room_id, user_id, username, display_name, body, client_msg_id: string|null, created_at }
+type Member = { user_id, username, display_name, avatar_v, seat: number|null, presence: 'present'|'away'|'forfeited', joined_at }
+type ChatMessage = { id: number, room_id, user_id, username, display_name, avatar_v, body, client_msg_id: string|null, created_at }
 ```
 
 `RoomDetail.members[].presence` is the *persisted* seat state (`present`, `away` = turns skipped, `forfeited`). Live connectivity is the WS `presence` event.
@@ -221,3 +232,12 @@ Reconnecting (any socket attached via `room.resume`) while `away` makes the seat
 * `game.state.view.config` is `{player_count, target_score}` only. The shuffle `seed` (which reproduces the deck order) is never sent.
 * `view.players[].reserved[]` = `{tier, card: Card|null}` (`null` = hidden from you).
 * **Not changed (planned):** when a deck runs out and a face-up card is taken, `view.board[tier]` currently shrinks and later cards shift left. Keeping empty slots in place would mean `board` entries become `Card|null`; that needs a coordinated frontend change and is deferred.
+
+## 8. Profile pictures and account changes
+
+* **Storage.** One processed 64×64 PNG per profile in the app Postgres (`avatars.png bytea`, ~1–3 KB; migration `0002_avatars.sql`). The original upload is never stored. `profiles.avatar_v` is the picture's version (0 = none, otherwise a value from a global sequence, so every change gets a new, never-reused number); it travels in `Profile`, `Member` and `ChatMessage`, so a client builds the URL from data it already has. Clients show initials when `avatar_v` is 0 or the image fails to load.
+* **Why `?t=` and not `X-Api-Key`.** Browsers cannot attach headers to `<img>`. Instead of putting the shared API key in image URLs (like `?api_key=` on the WebSocket), `GET /api/me*` returns `avatar_token = hex(sha256("casper-avatar-v1:" + API_KEY))[..32]`: a read-only capability that only opens `GET /api/avatars/*` (it is not the API key and is useless for anything else). Rotating `API_KEY` rotates the token. Treat it like the key: same-origin, not logged (nginx logs `$uri` only, the API logs paths only). Image URLs are `…/api/avatars/{id}?v={avatar_v}&t={token}`; `v` is a cache-buster, so a changed picture is a new URL and the old one stays cached harmlessly.
+* **Authorisation.** Every mutation (`PATCH /api/me`, `PUT|DELETE /api/me/avatar`, `POST /api/me/avatar/preset`) acts on the authenticated caller only; there is no endpoint that takes another user's id. `/api/avatars/{id}` has no write methods (405). Username and email are not changed through this API at all: they are Kratos traits (see `docs/account.md`); the API mirrors them into `profiles` on the first request after a change.
+* **Live updates.** Any profile change (display name, avatar, or a Kratos username/email change noticed on the next request) publishes an internal `ProfileChanged` event; for each open room (lobby/playing/finished) of that user the dispatcher re-broadcasts `room.updated` with the fresh `members[]`, so other players see the new name/picture without reloading. Clients resolve chat/strip avatars from `room.members` (the `avatar_v` on old chat messages is only a fallback).
+* **Display name vs username.** `display_name` is what the game shows. It starts equal to the username; while it still equals the username it follows username changes, once the player picks their own it is kept.
+* **Limits.** nginx accepts up to 2.5 MB on exactly `/api/me/avatar` (128 KB everywhere else) and rate-limits it; the API caps the body at 2 MB + 64 KB and answers JSON errors (§2). Uploads are decoded off the async workers with allocation and dimension limits.

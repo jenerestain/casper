@@ -275,6 +275,40 @@ test('recovery: email → code → new password → log in (mail via the throwaw
   await ctx.close();
 });
 
+test('profile picture is shown on the game table for both players (desktop + phone)', async ({ browser }) => {
+  const ca = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const cb = await browser.newContext({ ...iphone });
+  const [a, b] = [await ca.newPage(), await cb.newPage()];
+  await register(a, `gm_a_${uniq()}`);
+  await register(b, `gm_b_${uniq()}`);
+  const idA = await myId(a);
+  const idB = await myId(b);
+  // each picks a picture on the settings page
+  const sa = await ca.newPage();
+  await openSettings(sa);
+  await sa.getByTestId('avatar-file').setInputFiles(FIXTURE);
+  await expect(sa.getByText('Picture updated')).toBeVisible();
+  await sa.close();
+  await b.goto('/settings');
+  await expect(b.getByTestId('settings-profile-form')).toBeVisible();
+  await b.getByTestId('avatar-preset-5').click();
+  await expect(b.getByText('Picture updated')).toBeVisible();
+  await b.goto('/lobby');
+  const { code } = await createRoom(a, `Table ${uniq()}`);
+  await joinByCode(b, code);
+  await a.getByTestId('start-game').click();
+  for (const page of [a, b]) {
+    await expect(page.getByTestId('players-strip')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('players-strip').locator(`img[src*="/api/avatars/${idA}"]`)).toHaveCount(1);
+    await expect(page.getByTestId('players-strip').locator(`img[src*="/api/avatars/${idB}"]`)).toHaveCount(1);
+  }
+  await a.waitForTimeout(1200);
+  await a.screenshot({ path: `${SHOTS}/desktop-avatar-in-game.png` });
+  await b.screenshot({ path: `${SHOTS}/mobile-avatar-in-game.png` });
+  await ca.close();
+  await cb.close();
+});
+
 test('screenshots: settings on desktop and phone', async ({ browser }) => {
   for (const [name, opts] of [['desktop', { viewport: { width: 1280, height: 900 } }], ['mobile', { ...iphone }]] as const) {
     const ctx = await browser.newContext(opts);
