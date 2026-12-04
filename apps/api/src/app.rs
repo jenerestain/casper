@@ -65,6 +65,10 @@ pub async fn connect_and_migrate(database_url: &str) -> Result<PgPool, AppError>
 /// Start the WS dispatcher and re-arm presence timers for every room that survived a restart.
 pub async fn start_background(state: &AppState) -> Result<(), AppError> {
     dispatcher::spawn(state.clone());
+    // Turn timers live in memory: re-arm them for games that survived a restart.
+    for (room, version) in state.games.running().await? {
+        dispatcher::arm_turn_timer(state, room, version, "playing");
+    }
     for (room, user) in state.rooms.all_active_memberships().await? {
         presence::on_disconnect(state, room, user);
     }
@@ -78,10 +82,21 @@ pub fn router(state: AppState) -> Router {
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let pool = connect_and_migrate(&config.database_url).await?;
     let addr = config.bind_addr;
+    let cfg_summary = config.clone();
     let state = AppState::new(config, pool, engine::default_engine());
     start_background(&state).await?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "casper-api listening");
+    tracing::info!(
+        reconnect_grace_secs = cfg_summary.reconnect_grace.as_secs(),
+        abandon_after_secs = cfg_summary.abandon_after.as_secs(),
+        turn_timeout_secs = cfg_summary.turn_timeout.map_or(0, |d| d.as_secs()),
+        "disconnect policy"
+    );
+    tracing::info!(
+        allowed_origins = ?cfg_summary.allowed_origins,
+        "websocket Origin allow-list (an empty list disables the check); the browser origin must match exactly, e.g. http://host:port"
+    );
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

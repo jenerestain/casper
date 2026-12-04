@@ -139,11 +139,21 @@ pub async fn is_member(conn: &mut PgConnection, room: Uuid, user: Uuid) -> sqlx:
         .await
 }
 
-/// The lobby/playing room the user currently occupies, if any.
+/// Serialises "one active room per user" checks: concurrent create/join requests of the
+/// same user queue up on a transaction-scoped advisory lock (released at commit/rollback).
+pub async fn lock_user(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1::text))")
+        .bind(user)
+        .execute(conn)
+        .await
+        .map(|_| ())
+}
+
+/// The lobby/playing room the user currently occupies (not having forfeited), if any.
 pub async fn active_room_of(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<Option<Uuid>> {
     sqlx::query_scalar(
         "SELECT r.id FROM room_members m JOIN rooms r ON r.id = m.room_id
-         WHERE m.user_id=$1 AND r.status IN ('lobby','playing') LIMIT 1",
+         WHERE m.user_id=$1 AND r.status IN ('lobby','playing') AND m.presence <> 'forfeited' LIMIT 1",
     )
     .bind(user)
     .fetch_optional(conn)

@@ -84,6 +84,7 @@ impl RoomService {
 
     pub async fn create(&self, host: Uuid, input: CreateRoom) -> AppResult<RoomDetail> {
         let mut tx = self.pool.begin().await?;
+        rooms::lock_user(&mut tx, host).await?;
         if let Some(room_id) = rooms::active_room_of(&mut tx, host).await? {
             return Err(
                 AppError::conflict("already_in_room", "Leave your current room first")
@@ -139,6 +140,7 @@ impl RoomService {
                 "The game has already started",
             ));
         }
+        rooms::lock_user(&mut tx, user).await?;
         if let Some(other) = rooms::active_room_of(&mut tx, user).await? {
             return Err(
                 AppError::conflict("already_in_room", "Leave your current room first")

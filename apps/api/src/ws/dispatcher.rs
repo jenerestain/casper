@@ -3,6 +3,7 @@
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 
+use super::hub::close;
 use crate::{app::AppState, events::AppEvent};
 
 pub fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
@@ -11,10 +12,17 @@ pub fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
         loop {
             match rx.recv().await {
                 Ok(ev) => handle(&state, ev).await,
-                Err(RecvError::Lagged(n)) => tracing::warn!(
-                    skipped = n,
-                    "event dispatcher lagged; clients will resync on reconnect"
-                ),
+                Err(RecvError::Lagged(n)) => {
+                    // Events were lost: no client can be trusted to hold a complete view.
+                    // Closing the sockets makes them reconnect and `room.resume`, which
+                    // delivers an authoritative snapshot (game, chat, presence).
+                    let closed = state.hub.close_all(close::RESYNC);
+                    tracing::warn!(
+                        skipped = n,
+                        closed,
+                        "event dispatcher lagged; closed sockets to force a resync"
+                    );
+                }
                 Err(RecvError::Closed) => break,
             }
         }
@@ -43,6 +51,7 @@ async fn handle(state: &AppState, ev: AppEvent) {
         },
         AppEvent::MemberLeft { room_id, user_id } => hub.evict_user(room_id, user_id),
         AppEvent::GameChanged(u) => {
+            arm_turn_timer(state, u.room_id, u.version, &u.status);
             let engine = state.games.engine().clone();
             hub.broadcast_room_with(u.room_id, "game.state", |uid| {
                 u.payload_for(engine.as_ref(), uid)
@@ -52,4 +61,21 @@ async fn handle(state: &AppState, ev: AppEvent) {
             hub.broadcast_room(m.room_id, "chat.message", json!({ "message": *m }));
         }
     }
+}
+
+/// With `TURN_TIMEOUT_SECS` set: after that long without another move, skip the seat on turn.
+pub fn arm_turn_timer(state: &AppState, room_id: uuid::Uuid, version: i32, status: &str) {
+    let Some(limit) = state.config.turn_timeout else {
+        return;
+    };
+    if status != "playing" {
+        return;
+    }
+    let games = state.games.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(limit).await;
+        if let Err(e) = games.skip_if_stale(room_id, version).await {
+            tracing::warn!(error = %e, "turn timeout skip failed");
+        }
+    });
 }

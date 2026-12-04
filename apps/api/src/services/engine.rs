@@ -30,16 +30,18 @@ pub trait GameEngine: Send + Sync + 'static {
     fn name(&self) -> &'static str;
     fn new_game(&self, players: usize, seed: u64) -> Result<Value, EngineError>;
     fn apply(&self, state: &Value, seat: usize, action: &Value) -> Result<Applied, EngineError>;
-    /// Pass the turn on behalf of an absent player.
+    /// End the turn on behalf of an absent / idle player (tokens untouched).
     fn skip_turn(&self, state: &Value, seat: usize) -> Result<Applied, EngineError>;
-    /// State as seen by `seat` (hidden information removed).
-    fn public_view(&self, state: &Value, seat: usize) -> Value;
+    /// The seat leaves the game for good (tokens back to the bank, skipped from now on).
+    fn forfeit(&self, state: &Value, seat: usize) -> Result<Applied, EngineError>;
+    /// State as seen by `seat` (hidden information removed); `None` = spectator.
+    fn public_view(&self, state: &Value, seat: Option<usize>) -> Value;
     /// Seat whose turn it is; `None` when the game is over.
     fn turn(&self, state: &Value) -> Option<usize>;
     /// Winning seats once the game is over.
     fn winners(&self, state: &Value) -> Option<Vec<usize>>;
     /// Remove information `seat` must not see from the events of an action.
-    fn redact_events(&self, events: &[Value], _seat: usize) -> Vec<Value> {
+    fn redact_events(&self, events: &[Value], _seat: Option<usize>) -> Vec<Value> {
         events.to_vec()
     }
 }
@@ -105,24 +107,26 @@ mod real {
             finish(s, events)
         }
 
-        /// Auto-move for an absent player: the first legal action the rules offer
-        /// (`pass` when nothing else is possible; token taking / discard / first noble otherwise).
         fn skip_turn(&self, state: &Value, seat: usize) -> Result<Applied, EngineError> {
             let mut s = load(state)?;
-            let pid = r::PlayerId(seat as u8);
-            let action = r::legal_actions(&s, pid)
-                .into_iter()
-                .next()
-                .ok_or_else(|| EngineError::Illegal("not_your_turn".into()))?;
-            let events =
-                r::apply(&mut s, pid, action).map_err(|e| EngineError::Illegal(tag(&e)))?;
+            let events = r::skip_turn(&mut s, r::PlayerId(seat as u8))
+                .map_err(|e| EngineError::Illegal(tag(&e)))?;
             finish(s, events)
         }
 
-        fn public_view(&self, state: &Value, seat: usize) -> Value {
+        fn forfeit(&self, state: &Value, seat: usize) -> Result<Applied, EngineError> {
+            let mut s = load(state)?;
+            let events = r::forfeit(&mut s, r::PlayerId(seat as u8))
+                .map_err(|e| EngineError::Illegal(tag(&e)))?;
+            finish(s, events)
+        }
+
+        fn public_view(&self, state: &Value, seat: Option<usize>) -> Value {
             match load(state) {
-                Ok(s) => serde_json::to_value(r::public_view(&s, Some(r::PlayerId(seat as u8))))
-                    .unwrap_or(Value::Null),
+                Ok(s) => {
+                    serde_json::to_value(r::public_view(&s, seat.map(|s| r::PlayerId(s as u8))))
+                        .unwrap_or(Value::Null)
+                }
                 Err(_) => Value::Null,
             }
         }
@@ -138,12 +142,12 @@ mod real {
                 .then(|| s.winners.iter().map(|p| p.0 as usize).collect())
         }
 
-        fn redact_events(&self, events: &[Value], seat: usize) -> Vec<Value> {
+        fn redact_events(&self, events: &[Value], seat: Option<usize>) -> Vec<Value> {
+            let viewer = seat.map(|s| r::PlayerId(s as u8));
             events
                 .iter()
                 .map(|v| match serde_json::from_value::<r::Event>(v.clone()) {
-                    Ok(e) => serde_json::to_value(e.redact(Some(r::PlayerId(seat as u8))))
-                        .unwrap_or_else(|_| v.clone()),
+                    Ok(e) => serde_json::to_value(e.redact(viewer)).unwrap_or_else(|_| v.clone()),
                     Err(_) => v.clone(),
                 })
                 .collect()
@@ -160,8 +164,19 @@ const TARGET: i64 = 15;
 impl StubEngine {
     fn advance(state: &mut Value) {
         let n = state["scores"].as_array().map_or(1, |a| a.len().max(1)) as i64;
-        let t = state["turn"].as_i64().unwrap_or(0);
-        state["turn"] = json!((t + 1) % n);
+        let gone = |i: i64| {
+            state["forfeited"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v.as_i64() == Some(i)))
+        };
+        let mut t = state["turn"].as_i64().unwrap_or(0);
+        for _ in 0..n {
+            t = (t + 1) % n;
+            if !gone(t) {
+                break;
+            }
+        }
+        state["turn"] = json!(t);
     }
 }
 
@@ -220,7 +235,40 @@ impl GameEngine for StubEngine {
         self.apply(state, seat, &json!({"type": "pass"}))
     }
 
-    fn public_view(&self, state: &Value, _seat: usize) -> Value {
+    fn forfeit(&self, state: &Value, seat: usize) -> Result<Applied, EngineError> {
+        let mut next = state.clone();
+        let n = next["scores"].as_array().map_or(0, |a| a.len());
+        let mut forfeited: Vec<u64> = next["forfeited"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default();
+        if seat >= n || forfeited.contains(&(seat as u64)) {
+            return Err(EngineError::Illegal("already_forfeited".into()));
+        }
+        forfeited.push(seat as u64);
+        let active: Vec<usize> = (0..n)
+            .filter(|i| !forfeited.contains(&(*i as u64)))
+            .collect();
+        next["forfeited"] = json!(forfeited);
+        if active.len() <= 1 {
+            next["finished"] = json!(true);
+            if let Some(w) = active.first() {
+                next["winner"] = json!(w);
+            }
+        } else if next["turn"].as_u64() == Some(seat as u64) {
+            let mut t = seat;
+            while forfeited.contains(&(t as u64)) {
+                t = (t + 1) % n;
+            }
+            next["turn"] = json!(t);
+        }
+        Ok(Applied {
+            state: next,
+            events: vec![json!({"type": "forfeited", "player": seat})],
+        })
+    }
+
+    fn public_view(&self, state: &Value, _seat: Option<usize>) -> Value {
         let mut v = state.clone();
         if let Some(o) = v.as_object_mut() {
             o.remove("seed"); // hidden information example
@@ -267,7 +315,7 @@ mod tests {
             seat = e.turn(&s).unwrap_or(seat);
         }
         assert_eq!(e.winners(&s), Some(vec![0]));
-        assert!(e.public_view(&s, 0).get("seed").is_none());
+        assert!(e.public_view(&s, Some(0)).get("seed").is_none());
         assert!(e.new_game(5, 1).is_err());
     }
 }
@@ -287,11 +335,60 @@ mod real_tests {
         assert_eq!(e.turn(&out.state), Some(1));
         assert!(!out.events.is_empty());
         assert!(
-            e.public_view(&out.state, 1).get("decks").is_none(),
+            e.public_view(&out.state, Some(1)).get("decks").is_none(),
             "decks are hidden"
         );
         let skipped = e.skip_turn(&out.state, 1).unwrap();
         assert_eq!(e.turn(&skipped.state), Some(0));
         assert!(e.apply(&s, 0, &json!({"type":"bogus"})).is_err());
+    }
+
+    /// B1: the shuffle seed reproduces the deck order and must never reach a client.
+    #[test]
+    fn public_view_has_no_seed_and_no_deck_order() {
+        let e = RulesEngine;
+        let s = e.new_game(3, 0xC0FFEE_u64).unwrap();
+        assert!(
+            s["config"]["seed"].is_u64(),
+            "the stored state keeps the seed"
+        );
+        for seat in [None, Some(0), Some(2)] {
+            let v = e.public_view(&s, seat);
+            let text = v.to_string();
+            assert!(!text.contains("seed"), "seed leaked to {seat:?}: {text}");
+            assert!(v.get("decks").is_none());
+            assert_eq!(v["config"]["player_count"], 3);
+            assert_eq!(v["config"]["target_score"], 15);
+            assert!(v["deck_counts"].is_array());
+        }
+    }
+
+    #[test]
+    fn spectator_view_and_blind_reserve_redaction() {
+        let e = RulesEngine;
+        let s = e.new_game(2, 9).unwrap();
+        let out = e
+            .apply(&s, 0, &json!({"type":"reserve_deck","tier":2}))
+            .unwrap();
+        let spectator = e.public_view(&out.state, None);
+        assert!(spectator["viewer"].is_null());
+        assert!(spectator["players"][0]["reserved"][0]["card"].is_null());
+        let owner = e.public_view(&out.state, Some(0));
+        assert!(owner["players"][0]["reserved"][0]["card"].is_object());
+        let opp = e.public_view(&out.state, Some(1));
+        assert!(opp["players"][0]["reserved"][0]["card"].is_null());
+        assert!(e.redact_events(&out.events, Some(1))[0]["card"].is_null());
+        assert!(e.redact_events(&out.events, None)[0]["card"].is_null());
+        assert!(e.redact_events(&out.events, Some(0))[0]["card"].is_u64());
+    }
+
+    #[test]
+    fn forfeit_through_the_adapter() {
+        let e = RulesEngine;
+        let s = e.new_game(2, 9).unwrap();
+        let out = e.forfeit(&s, 0).unwrap();
+        assert_eq!(e.turn(&out.state), None);
+        assert_eq!(e.winners(&out.state), Some(vec![1]));
+        assert!(e.forfeit(&out.state, 1).is_err());
     }
 }

@@ -1,7 +1,13 @@
 //! In-process event bus. Services publish domain events after committing to the
 //! database; the WebSocket dispatcher (`ws::dispatcher`) is the single consumer
-//! and turns them into per-connection messages. A single consumer means events
-//! are delivered to clients in commit order.
+//! and turns them into per-connection messages.
+//!
+//! Ordering: events are published *after* the transaction commits, from the task that
+//! ran it, so two concurrent transactions can publish in either order; the bus
+//! itself only guarantees FIFO per publisher. Game payloads therefore carry the game
+//! `version` (clients drop anything older than what they hold) and `room.resume`
+//! always sends an authoritative snapshot. The bus is bounded: a slow consumer
+//! that lags is handled by the dispatcher with a forced resync (see `ws::dispatcher`).
 
 use std::sync::Arc;
 
@@ -17,7 +23,7 @@ pub struct GameUpdate {
     pub game_id: Uuid,
     pub version: i32,
     pub status: String,
-    /// `started` | `action` | `auto_skip` | `forfeit` | `snapshot`
+    /// `started` | `action` | `auto_skip` | `timeout_skip` | `forfeit` | `snapshot`
     pub reason: &'static str,
     pub state: Arc<Value>,
     /// user ids indexed by seat

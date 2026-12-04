@@ -3,20 +3,91 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
 };
 
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{
+    Notify,
+    mpsc::{self, error::TrySendError},
+};
 use uuid::Uuid;
 
 use super::protocol::ServerMsg;
 
 pub type ConnId = u64;
 
+/// Messages a connection may have queued for its writer before it counts as too slow.
+pub const OUTBOX_CAPACITY: usize = 256;
+
+/// WebSocket close codes used by the server.
+pub mod close {
+    /// Policy violation (rate limit, invalid session).
+    pub const POLICY: u16 = 1008;
+    /// Try again later: the client was too slow to drain its queue.
+    pub const TRY_AGAIN: u16 = 1013;
+    /// Server restarted state / missed events: reconnect and `room.resume`.
+    pub const RESYNC: u16 = 1012;
+}
+
+#[derive(Default)]
+struct Kill {
+    notify: Notify,
+    code: AtomicU16,
+}
+
+/// Bounded, never-blocking queue towards one socket's writer task. A full queue
+/// means the client cannot keep up: the connection is dropped (it reconnects and
+/// resumes from a snapshot) instead of buffering without limit.
+#[derive(Clone)]
+pub struct Outbox {
+    tx: mpsc::Sender<ServerMsg>,
+    kill: Arc<Kill>,
+}
+
+impl Outbox {
+    pub fn channel(capacity: usize) -> (Outbox, mpsc::Receiver<ServerMsg>) {
+        let (tx, rx) = mpsc::channel(capacity);
+        (
+            Outbox {
+                tx,
+                kill: Arc::new(Kill::default()),
+            },
+            rx,
+        )
+    }
+
+    /// Queue a message; on a full queue the connection is dropped. Returns false if not queued.
+    pub fn send(&self, msg: ServerMsg) -> bool {
+        match self.tx.try_send(msg) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => {
+                self.kill(close::TRY_AGAIN);
+                false
+            }
+            Err(TrySendError::Closed(_)) => false,
+        }
+    }
+
+    /// Ask the session task to close the socket with `code`.
+    pub fn kill(&self, code: u16) {
+        self.kill.code.store(code, Ordering::SeqCst);
+        self.kill.notify.notify_one();
+    }
+
+    /// Resolves with the close code once somebody called [`Outbox::kill`].
+    pub async fn killed(&self) -> u16 {
+        self.kill.notify.notified().await;
+        self.kill.code.load(Ordering::SeqCst)
+    }
+}
+
 struct Conn {
     user: Uuid,
-    tx: UnboundedSender<ServerMsg>,
+    tx: Outbox,
     room: Option<Uuid>,
     lobby: bool,
 }
@@ -70,7 +141,7 @@ impl Hub {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    pub fn register(&self, user: Uuid, tx: UnboundedSender<ServerMsg>) -> ConnId {
+    pub fn register(&self, user: Uuid, tx: Outbox) -> ConnId {
         let mut g = self.lock();
         g.next += 1;
         let id = g.next;
@@ -145,7 +216,7 @@ impl Hub {
 
     pub fn send(&self, conn: ConnId, msg: ServerMsg) {
         if let Some(c) = self.lock().conns.get(&conn) {
-            let _ = c.tx.send(msg);
+            c.tx.send(msg);
         }
     }
 
@@ -163,7 +234,7 @@ impl Hub {
         let ids: Vec<ConnId> = r.conns.iter().copied().collect();
         for id in ids {
             if let Some(c) = g.conns.get(&id) {
-                let _ = c.tx.send(ServerMsg::new(kind, seq, f(c.user)));
+                c.tx.send(ServerMsg::new(kind, seq, f(c.user)));
             }
         }
         seq
@@ -172,7 +243,7 @@ impl Hub {
     pub fn broadcast_lobby(&self, kind: &str, payload: Value) {
         let g = self.lock();
         for c in g.conns.values().filter(|c| c.lobby) {
-            let _ = c.tx.send(ServerMsg::new(kind, 0, payload.clone()));
+            c.tx.send(ServerMsg::new(kind, 0, payload.clone()));
         }
     }
 
@@ -193,8 +264,7 @@ impl Hub {
         for id in ids {
             g.detach(id);
             if let Some(c) = g.conns.get(&id) {
-                let _ =
-                    c.tx.send(ServerMsg::new("room.left", 0, json!({ "room_id": room })));
+                c.tx.send(ServerMsg::new("room.left", 0, json!({ "room_id": room })));
             }
         }
     }
@@ -210,11 +280,20 @@ impl Hub {
         for id in ids {
             if let Some(c) = g.conns.get_mut(&id) {
                 c.room = None;
-                let _ =
-                    c.tx.send(ServerMsg::new("room.closed", 0, json!({ "room_id": room })));
+                c.tx.send(ServerMsg::new("room.closed", 0, json!({ "room_id": room })));
             }
         }
         g.rooms.remove(&room);
+    }
+
+    /// Close every socket with `code` (event bus lagged: clients must reconnect and resume,
+    /// which sends them an authoritative snapshot).
+    pub fn close_all(&self, code: u16) -> usize {
+        let g = self.lock();
+        for c in g.conns.values() {
+            c.tx.kill(code);
+        }
+        g.conns.len()
     }
 
     // ---- presence generations (invalidate stale grace timers) ----
@@ -232,15 +311,14 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::sync::mpsc::unbounded_channel;
 
     #[test]
     fn attach_broadcast_and_presence_counting() {
         let hub = Hub::default();
         let (room, ua, ub) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let (txa, mut rxa) = unbounded_channel();
-        let (txb, mut rxb) = unbounded_channel();
-        let (txa2, _rxa2) = unbounded_channel();
+        let (txa, mut rxa) = Outbox::channel(16);
+        let (txb, mut rxb) = Outbox::channel(16);
+        let (txa2, _rxa2) = Outbox::channel(16);
         let a = hub.register(ua, txa);
         let b = hub.register(ub, txb);
         let a2 = hub.register(ua, txa2);
@@ -264,11 +342,38 @@ mod tests {
         assert!(hub.user_online(room, ub));
     }
 
+    #[tokio::test]
+    async fn slow_consumer_is_dropped_instead_of_buffered() {
+        let hub = Hub::default();
+        let (room, ua) = (Uuid::new_v4(), Uuid::new_v4());
+        let (tx, _rx) = Outbox::channel(2);
+        let probe = tx.clone();
+        let c = hub.register(ua, tx);
+        hub.attach_room(c, room);
+        for i in 0..5 {
+            hub.broadcast_room(room, "x", json!(i));
+        }
+        assert_eq!(probe.killed().await, close::TRY_AGAIN);
+    }
+
+    #[tokio::test]
+    async fn close_all_signals_every_connection() {
+        let hub = Hub::default();
+        let (tx1, _r1) = Outbox::channel(2);
+        let (tx2, _r2) = Outbox::channel(2);
+        let (p1, p2) = (tx1.clone(), tx2.clone());
+        hub.register(Uuid::new_v4(), tx1);
+        hub.register(Uuid::new_v4(), tx2);
+        assert_eq!(hub.close_all(close::RESYNC), 2);
+        assert_eq!(p1.killed().await, close::RESYNC);
+        assert_eq!(p2.killed().await, close::RESYNC);
+    }
+
     #[test]
     fn per_recipient_payload_and_generations() {
         let hub = Hub::default();
         let (room, ua) = (Uuid::new_v4(), Uuid::new_v4());
-        let (tx, mut rx) = unbounded_channel();
+        let (tx, mut rx) = Outbox::channel(16);
         let c = hub.register(ua, tx);
         hub.attach_room(c, room);
         hub.broadcast_room_with(room, "v", |u| json!({ "me": u }));

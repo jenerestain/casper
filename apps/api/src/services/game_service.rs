@@ -3,10 +3,12 @@
 //! row lock on the game, then publish an event *after* commit.
 //!
 //! Stall policy (see docs/architecture.md): a disconnected seat is first kept
-//! (`present`, grace period), then `away` (its turns are auto-played by the
-//! engine so the table keeps moving) and finally `forfeited` after
-//! `ABANDON_AFTER_SECS`. If one active player remains they win; if none, the
-//! game is `abandoned`.
+//! (`present`, grace period), then `away` (its turns are *skipped* by the rules,
+//! `rules::skip_turn`: no token/card changes, so the table keeps moving) and
+//! finally `forfeited` after `ABANDON_AFTER_SECS` (`rules::forfeit`: tokens back
+//! to the bank, seat leaves the turn order and the winners). The last player
+//! standing wins; if nobody is left the game is `abandoned`. An optional
+//! `TURN_TIMEOUT_SECS` applies the same skip to a connected-but-idle player.
 
 use std::sync::Arc;
 
@@ -155,17 +157,18 @@ impl GameService {
     ) -> AppResult<ActionAck> {
         let mut tx = self.pool.begin().await?;
         let (game, members) = self.lock(&mut tx, room_id).await?;
-        // Idempotency first: a retried action id is acknowledged, never re-applied.
+        // Membership first, so a non-member cannot probe action ids of other rooms' games.
+        let me = members
+            .iter()
+            .find(|m| m.user_id == user)
+            .ok_or_else(|| AppError::forbidden("not_a_member", "You are not in this room"))?;
+        // Idempotency: a retried action id is acknowledged, never re-applied.
         if let Some(v) = games::action_version(&mut tx, game.id, action_id).await? {
             return Ok(ActionAck {
                 status: AckStatus::Duplicate,
                 version: v,
             });
         }
-        let me = members
-            .iter()
-            .find(|m| m.user_id == user)
-            .ok_or_else(|| AppError::forbidden("not_a_member", "You are not in this room"))?;
         if me.presence == "forfeited" {
             return Err(AppError::forbidden("forfeited", "You have left this game"));
         }
@@ -276,7 +279,7 @@ impl GameService {
 
     // ---- absent players -------------------------------------------------------
 
-    /// While the seat to move is not `present` and somebody else still is, auto-play it.
+    /// While the seat to move is not `present` and somebody else still is, skip it.
     pub async fn settle(&self, room_id: Uuid) -> AppResult<()> {
         for _ in 0..16 {
             let mut tx = self.pool.begin().await?;
@@ -296,18 +299,8 @@ impl GameService {
                 Some(m) if m.presence != "present" && anyone_present => {}
                 _ => return Ok(()),
             }
-            let applied = self.engine.skip_turn(&game.state, turn).map_err(illegal)?;
             let upd = self
-                .commit(
-                    &mut tx,
-                    game,
-                    &members,
-                    Some(turn),
-                    Uuid::new_v4(),
-                    &json!({"type": "auto_play"}),
-                    applied,
-                    "auto_skip",
-                )
+                .skip_in_tx(&mut tx, game, &members, turn, "auto_skip")
                 .await?;
             tx.commit().await?;
             self.publish_game(upd);
@@ -315,7 +308,57 @@ impl GameService {
         Ok(())
     }
 
-    /// Resign / abandon-timeout. Idempotent.
+    async fn skip_in_tx(
+        &self,
+        tx: &mut PgConnection,
+        game: Game,
+        members: &[Member],
+        seat: usize,
+        reason: &'static str,
+    ) -> AppResult<GameUpdate> {
+        let applied = self.engine.skip_turn(&game.state, seat).map_err(illegal)?;
+        self.commit(
+            tx,
+            game,
+            members,
+            Some(seat),
+            Uuid::new_v4(),
+            &json!({"type": "skip_turn", "reason": reason}),
+            applied,
+            reason,
+        )
+        .await
+    }
+
+    /// Per-turn timeout: if the game is still at `version` (nobody moved), skip the seat on turn.
+    pub async fn skip_if_stale(&self, room_id: Uuid, version: i32) -> AppResult<()> {
+        let mut tx = self.pool.begin().await?;
+        let Some(game) = games::find_by_room_for_update(&mut tx, room_id).await? else {
+            return Ok(());
+        };
+        if game.status != "playing" || game.version != version {
+            return Ok(());
+        }
+        let Some(turn) = self.engine.turn(&game.state) else {
+            return Ok(());
+        };
+        let members = rooms::members(&mut tx, room_id).await?;
+        let upd = self
+            .skip_in_tx(&mut tx, game, &members, turn, "timeout_skip")
+            .await?;
+        tx.commit().await?;
+        self.publish_game(upd);
+        self.settle(room_id).await
+    }
+
+    /// `(room, version)` of every running game (to re-arm turn timers after a restart).
+    pub async fn running(&self) -> AppResult<Vec<(Uuid, i32)>> {
+        let mut c = self.pool.acquire().await?;
+        Ok(games::running(&mut c).await?)
+    }
+
+    /// Resign / abandon-timeout. Idempotent. The seat's tokens return to the bank and its
+    /// reserved cards leave the game (`rules::forfeit`); the last player standing wins.
     pub async fn forfeit(&self, room_id: Uuid, user: Uuid) -> AppResult<()> {
         let mut tx = self.pool.begin().await?;
         let (mut game, _) = self.lock(&mut tx, room_id).await?;
@@ -331,27 +374,28 @@ impl GameService {
             .find(|m| m.user_id == user)
             .and_then(|m| m.seat)
             .map(|s| s as usize);
-        let active: Vec<&Member> = members
-            .iter()
-            .filter(|m| m.presence != "forfeited")
-            .collect();
-        let mut finished = false;
-        if active.len() <= 1 {
-            finished = true;
-            match active.first() {
-                Some(w) => {
-                    game.status = "finished".into();
-                    game.winners = Some(json!([w.seat.unwrap_or(0)]));
+        let mut events = vec![];
+        if let Some(seat) = seat {
+            match self.engine.forfeit(&game.state, seat) {
+                Ok(applied) => {
+                    game.state = applied.state;
+                    events = applied.events;
                 }
-                None => {
-                    game.status = "abandoned".into();
-                    game.winners = None;
-                }
+                // Seat already out of the game state: only the membership changes.
+                Err(EngineError::Illegal(_)) => {}
+                Err(e) => return Err(illegal(e)),
             }
+        }
+        let any_active = members.iter().any(|m| m.presence != "forfeited");
+        if !any_active {
+            game.status = "abandoned".into();
+            game.winners = None;
+        } else if let Some(w) = self.engine.winners(&game.state) {
+            game.status = "finished".into();
+            game.winners = winners_json(&Some(w));
         }
         game.version += 1;
         let aid = Uuid::new_v4();
-        let events = vec![json!({"type": "forfeited", "seat": seat})];
         games::append_action(
             &mut tx,
             game.id,
@@ -371,7 +415,7 @@ impl GameService {
             game.winners.as_ref(),
         )
         .await?;
-        if finished {
+        if game.status != "playing" {
             let room_status = if game.status == "abandoned" {
                 "closed"
             } else {
@@ -409,8 +453,8 @@ impl GameService {
 impl GameUpdate {
     /// Per-recipient payload of a `game.state` message.
     pub fn payload_for(&self, engine: &dyn GameEngine, user: Uuid) -> Value {
+        // `None` = spectator (not seated): sees no private information at all.
         let seat = self.seats.iter().position(|u| *u == user);
-        let s = seat.unwrap_or(0);
         json!({
             "game_id": self.game_id,
             "version": self.version,
@@ -419,8 +463,8 @@ impl GameUpdate {
             "you_seat": seat,
             "turn_seat": engine.turn(&self.state),
             "seats": self.seats,
-            "view": engine.public_view(&self.state, s),
-            "events": engine.redact_events(&self.events, s),
+            "view": engine.public_view(&self.state, seat),
+            "events": engine.redact_events(&self.events, seat),
             "actor_seat": self.actor_seat,
             "action_id": self.action_id,
             "winners": self.winners.as_ref().map(|w| w.iter().filter_map(|i| self.seats.get(*i)).collect::<Vec<_>>()),

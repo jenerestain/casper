@@ -1,7 +1,14 @@
 //! End-to-end WebSocket flow against a real Postgres (TEST_DATABASE_URL) and a mock
-//! Kratos `/sessions/whoami`. Run with `make test` (starts a throwaway Postgres).
+//! Kratos `/sessions/whoami`. Run with `make test` (starts a throwaway Postgres and runs
+//! `--include-ignored`). These tests are `#[ignore]`d so a plain `cargo test` never reports a
+//! green run that silently exercised nothing; without TEST_DATABASE_URL they fail loudly.
 
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    collections::HashSet,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use casper_api::{
     app::{self, AppState},
@@ -25,20 +32,32 @@ struct Harness {
     kratos: SocketAddr,
     http: reqwest::Client,
     state: AppState,
+    /// extra environment for the API config (e.g. TURN_TIMEOUT_SECS)
+    env: Vec<(&'static str, &'static str)>,
+    /// session names the mock Kratos treats as revoked
+    revoked: Arc<Mutex<HashSet<String>>>,
 }
 
-async fn mock_kratos() -> SocketAddr {
+async fn mock_kratos(revoked: Arc<Mutex<HashSet<String>>>) -> SocketAddr {
     use axum::{
         Json, Router,
+        extract::State,
         http::{HeaderMap, StatusCode},
         routing::get,
     };
-    async fn whoami(h: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    async fn whoami(
+        State(revoked): State<Arc<Mutex<HashSet<String>>>>,
+        h: HeaderMap,
+    ) -> Result<Json<Value>, StatusCode> {
         let cookie = h.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
         let name = cookie
             .split(';')
             .find_map(|c| c.trim().strip_prefix("ory_kratos_session="))
             .ok_or(StatusCode::UNAUTHORIZED)?;
+        if revoked.lock().unwrap().contains(name) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        // Distinct sessions that differ only by case map to distinct identities.
         Ok(Json(json!({
             "active": true,
             "identity": { "id": Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()),
@@ -48,20 +67,27 @@ async fn mock_kratos() -> SocketAddr {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(l, Router::new().route("/sessions/whoami", get(whoami)))
-            .await
-            .unwrap()
+        axum::serve(
+            l,
+            Router::new()
+                .route("/sessions/whoami", get(whoami))
+                .with_state(revoked),
+        )
+        .await
+        .unwrap()
     });
     addr
 }
 
 impl Harness {
-    /// None when TEST_DATABASE_URL is not set (tests then skip loudly).
-    async fn new() -> Option<Self> {
-        let admin = std::env::var("TEST_DATABASE_URL").ok().or_else(|| {
-            eprintln!("SKIPPED: set TEST_DATABASE_URL (use `make test`)");
-            None
-        })?;
+    async fn new() -> Self {
+        Self::with_env(&[]).await
+    }
+
+    /// Fails (never skips) without TEST_DATABASE_URL: run these tests through `make test`.
+    async fn with_env(env: &[(&'static str, &'static str)]) -> Self {
+        let admin = std::env::var("TEST_DATABASE_URL")
+            .expect("TEST_DATABASE_URL is required for the ws_flow tests: run `make test`");
         let name = format!("casper_test_{}", Uuid::new_v4().simple());
         let admin_pool = sqlx::PgPool::connect(&admin)
             .await
@@ -71,22 +97,30 @@ impl Harness {
             .await
             .unwrap();
         let db_url = format!("{}/{name}", admin.rsplit_once('/').unwrap().0);
-        let kratos = mock_kratos().await;
+        let revoked = Arc::new(Mutex::new(HashSet::new()));
+        let kratos = mock_kratos(revoked.clone()).await;
         let mut h = Harness {
             addr: "127.0.0.1:0".parse().unwrap(),
             db_url,
             kratos,
             http: reqwest::Client::new(),
             state: unsafe_placeholder(),
+            env: env.to_vec(),
+            revoked,
         };
         h.boot().await;
-        Some(h)
+        h
     }
 
     /// (Re)start the app on the same database: simulates a server restart.
     async fn boot(&mut self) {
         let (k, d) = (format!("http://{}", self.kratos), self.db_url.clone());
+        let extra = self.env.clone();
         let cfg = Config::from_lookup(|key| match key {
+            _ if extra.iter().any(|(n, _)| *n == key) => extra
+                .iter()
+                .find(|(n, _)| *n == key)
+                .map(|(_, v)| v.to_string()),
             "API_KEY" => Some(KEY.into()),
             "DATABASE_URL" => Some(d.clone()),
             "KRATOS_PUBLIC_URL" => Some(k.clone()),
@@ -254,6 +288,40 @@ impl Client {
         }
     }
 
+    /// Like `send`, but tolerates the server having closed the socket meanwhile.
+    async fn send_lossy(&mut self, kind: &str, payload: Value) {
+        self.seq += 1;
+        let m = json!({"v":1,"type":kind,"seq":self.seq,"payload":payload});
+        let _ = self.s.send(Message::Text(m.to_string().into())).await;
+    }
+
+    /// The ack/error answering request `seq`.
+    async fn reply(&mut self, seq: u64) -> Value {
+        loop {
+            let m = self.next_json().await;
+            if (m["type"] == "ack" || m["type"] == "error") && m["payload"]["reply_to"] == seq {
+                return m;
+            }
+            self.pending.push_back(m);
+        }
+    }
+
+    /// Wait for the server to close the socket; returns the close code.
+    async fn expect_close(&mut self) -> Option<u16> {
+        let fut = async {
+            loop {
+                match self.s.next().await {
+                    Some(Ok(Message::Close(Some(f)))) => return Some(u16::from(f.code)),
+                    Some(Ok(Message::Close(None))) | None | Some(Err(_)) => return None,
+                    Some(Ok(_)) => {}
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(8), fut)
+            .await
+            .expect("socket was not closed")
+    }
+
     async fn next_json(&mut self) -> Value {
         loop {
             match tokio::time::timeout(Duration::from_secs(8), self.s.next())
@@ -277,10 +345,9 @@ fn take3() -> Value {
 }
 
 #[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
 async fn rest_guards_and_validation() {
-    let Some(h) = Harness::new().await else {
-        return;
-    };
+    let h = Harness::new().await;
     // no api key -> 401 invalid_api_key; health is exempt
     let r = h
         .http
@@ -404,10 +471,9 @@ async fn rest_guards_and_validation() {
 }
 
 #[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
 async fn two_clients_play_disconnect_reconnect_and_resume() {
-    let Some(mut h) = Harness::new().await else {
-        return;
-    };
+    let mut h = Harness::new().await;
     let room = h.lobby().await;
     let mut a = h.ws("alice").await;
     let mut b = h.ws("bob").await;
@@ -524,10 +590,9 @@ async fn two_clients_play_disconnect_reconnect_and_resume() {
 }
 
 #[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
 async fn absent_player_is_auto_played_then_forfeits() {
-    let Some(h) = Harness::new().await else {
-        return;
-    };
+    let h = Harness::new().await;
     let room = h.lobby().await;
     let mut a = h.ws("alice").await;
     let mut b = h.ws("bob").await;
@@ -555,6 +620,10 @@ async fn absent_player_is_auto_played_then_forfeits() {
         .expect_where("game.state", |p| p["reason"] == "auto_skip")
         .await;
     assert_eq!(s["payload"]["turn_seat"], 0, "turn returned to alice");
+    assert_eq!(
+        s["payload"]["view"]["players"][1]["tokens"]["white"], 0,
+        "the skip did not take tokens for bob"
+    );
 
     // after the abandon window bob forfeits and alice wins
     let end = a
@@ -572,4 +641,295 @@ async fn absent_player_is_auto_played_then_forfeits() {
         )
         .await;
     assert_eq!(r["room"]["status"], "finished");
+}
+
+/// Started 2-player game with both players resumed; alice has the first turn.
+async fn started(h: &Harness) -> (Uuid, Client, Client) {
+    let room = h.lobby().await;
+    let mut a = h.ws("alice").await;
+    let mut b = h.ws("bob").await;
+    a.resume(room, None, None).await;
+    b.resume(room, None, None).await;
+    let (st, _) = h
+        .rest(
+            "alice",
+            "POST".parse().unwrap(),
+            &format!("/rooms/{room}/start"),
+            None,
+        )
+        .await;
+    assert_eq!(st, 200);
+    a.expect_where("game.state", |p| p["reason"] == "started")
+        .await;
+    b.expect_where("game.state", |p| p["reason"] == "started")
+        .await;
+    (room, a, b)
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn non_members_cannot_resume_read_or_chat() {
+    let h = Harness::new().await;
+    let (room, a, b) = started(&h).await;
+    let mut c = h.ws("carol").await;
+
+    let seq = c.send("room.resume", json!({"room_id": room})).await;
+    assert_eq!(c.reply(seq).await["payload"]["code"], "not_a_member");
+    // never attached to the room, so room-scoped messages are refused too
+    let seq = c.send("chat.send", json!({"body": "let me in"})).await;
+    assert_eq!(c.reply(seq).await["payload"]["code"], "not_in_room");
+    let seq = c
+        .send(
+            "game.action",
+            json!({"action_id": Uuid::new_v4(), "action": take3()}),
+        )
+        .await;
+    assert_eq!(c.reply(seq).await["payload"]["code"], "not_in_room");
+
+    for (method, path) in [
+        ("GET", format!("/rooms/{room}/game")),
+        ("GET", format!("/rooms/{room}/chat")),
+        ("POST", format!("/rooms/{room}/resign")),
+    ] {
+        let (st, e) = h.rest("carol", method.parse().unwrap(), &path, None).await;
+        assert_eq!(
+            (st, e["error"]["code"].as_str()),
+            (403, Some("not_a_member")),
+            "{method} {path}"
+        );
+    }
+    // the game itself is untouched
+    let (_, g) = h
+        .rest(
+            "alice",
+            "GET".parse().unwrap(),
+            &format!("/rooms/{room}/game"),
+            None,
+        )
+        .await;
+    assert_eq!(g["game"]["version"], 0);
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn blind_reserve_hides_the_card_and_the_seed_from_the_opponent() {
+    let h = Harness::new().await;
+    let (room, mut a, mut b) = started(&h).await;
+    let ack = a
+        .act(Uuid::new_v4(), json!({"type":"reserve_deck","tier":1}))
+        .await;
+    assert_eq!(ack["payload"]["status"], "applied", "{ack}");
+
+    let mine = a
+        .expect_where("game.state", |p| p["reason"] == "action")
+        .await;
+    let theirs = b
+        .expect_where("game.state", |p| p["reason"] == "action")
+        .await;
+    let (mine, theirs) = (&mine["payload"], &theirs["payload"]);
+    let ev = |p: &Value| {
+        p["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "reserved")
+            .cloned()
+            .expect("reserved event")
+    };
+    assert!(ev(mine)["card"].is_u64(), "the reserver sees the card");
+    assert!(ev(theirs)["card"].is_null(), "event card hidden: {theirs}");
+    assert_eq!(theirs["view"]["players"][0]["reserved"][0]["tier"], 1);
+    assert!(theirs["view"]["players"][0]["reserved"][0]["card"].is_null());
+    assert!(mine["view"]["players"][0]["reserved"][0]["card"].is_object());
+    for (who, p) in [("reserver", mine), ("opponent", theirs)] {
+        assert!(
+            !p.to_string().contains("seed"),
+            "{who} payload leaks the seed: {p}"
+        );
+        assert!(p["view"].get("decks").is_none());
+        assert_eq!(p["view"]["config"]["player_count"], 2);
+    }
+    // the REST/resume snapshot is filtered the same way
+    let snap = b.resume(room, None, None).await;
+    let g = &snap["payload"]["game"];
+    assert!(g["view"]["players"][0]["reserved"][0]["card"].is_null());
+    assert!(!snap["payload"].to_string().contains("seed"));
+    let (_, g) = h
+        .rest(
+            "bob",
+            "GET".parse().unwrap(),
+            &format!("/rooms/{room}/game"),
+            None,
+        )
+        .await;
+    assert!(!g.to_string().contains("seed"));
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn concurrent_actions_from_one_seat_apply_exactly_once() {
+    let h = Harness::new().await;
+    let (room, mut a, b) = started(&h).await;
+    let mut a2 = h.ws("alice").await; // a second tab of the same player
+    a2.resume(room, None, None).await;
+    let (r1, r2) = tokio::join!(
+        a.act(Uuid::new_v4(), take3()),
+        a2.act(Uuid::new_v4(), take3())
+    );
+    let statuses: Vec<_> = [&r1, &r2]
+        .iter()
+        .map(|r| {
+            r["payload"]["status"]
+                .as_str()
+                .or(r["payload"]["code"].as_str())
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        statuses.iter().filter(|s| *s == "applied").count(),
+        1,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|s| *s == "not_your_turn").count(),
+        1,
+        "{statuses:?}"
+    );
+    let (_, g) = h
+        .rest(
+            "alice",
+            "GET".parse().unwrap(),
+            &format!("/rooms/{room}/game"),
+            None,
+        )
+        .await;
+    assert_eq!(g["game"]["version"], 1);
+    a.close().await;
+    a2.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn chat_send_is_validated_over_ws() {
+    let h = Harness::new().await;
+    let (_room, mut a, mut b) = started(&h).await;
+    // (5 messages = the chat burst; control characters are covered by the validator unit tests)
+    for (case, body, code) in [
+        ("empty", json!({"body": "   "}), "validation_failed"),
+        (
+            "too long",
+            json!({"body": "x".repeat(501)}),
+            "validation_failed",
+        ),
+        (
+            "bad id",
+            json!({"body": "hi", "client_msg_id": "nope"}),
+            "bad_payload",
+        ),
+        ("wrong type", json!({"body": 5}), "bad_payload"),
+    ] {
+        let seq = a.send("chat.send", body).await;
+        let r = a.reply(seq).await;
+        assert_eq!(r["type"], "error", "{case}: {r}");
+        assert_eq!(r["payload"]["code"], code, "{case}: {r}");
+    }
+    // nothing was broadcast; a valid message goes through and is trimmed
+    let seq = a.send("chat.send", json!({"body": "  hello  "})).await;
+    assert_eq!(a.reply(seq).await["type"], "ack");
+    let m = b.expect("chat.message").await;
+    assert_eq!(m["payload"]["message"]["body"], "hello");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn flooding_a_socket_closes_it_with_1008() {
+    let h = Harness::new().await;
+    let mut c = h.ws("alice").await;
+    for i in 0..60 {
+        c.send_lossy("ping", json!({ "t": i })).await;
+    }
+    assert_eq!(c.expect_close().await, Some(1008));
+
+    // chat has a stricter bucket (burst 5, 1/s) than messages overall
+    let room = h.lobby().await;
+    let mut b = h.ws("bob").await;
+    b.resume(room, None, None).await;
+    for i in 0..8 {
+        b.send_lossy("chat.send", json!({ "body": format!("spam {i}") }))
+            .await;
+    }
+    assert_eq!(b.expect_close().await, Some(1008));
+    // a well-behaved client is not affected
+    let mut ok = h.ws("alice").await;
+    ok.resume(room, None, None).await;
+    let seq = ok.send("chat.send", json!({"body": "hi"})).await;
+    assert_eq!(ok.reply(seq).await["type"], "ack");
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn idle_connected_player_is_skipped_after_the_turn_timeout() {
+    let h = Harness::with_env(&[("TURN_TIMEOUT_SECS", "1")]).await;
+    let (_room, mut a, mut b) = started(&h).await;
+    // alice (seat 0) is connected but never moves
+    let s = b
+        .expect_where("game.state", |p| p["reason"] == "timeout_skip")
+        .await;
+    assert_eq!(s["payload"]["actor_seat"], 0);
+    assert_eq!(s["payload"]["turn_seat"], 1);
+    let me = &s["payload"]["view"]["players"][0]["tokens"];
+    assert_eq!(me["white"], 0, "a skip never touches tokens");
+    // bob moves in time; the timer for his turn is superseded by his action
+    assert_eq!(
+        b.act(Uuid::new_v4(), take3()).await["payload"]["status"],
+        "applied"
+    );
+    a.expect_where("game.state", |p| p["reason"] == "action")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn revoked_kratos_session_is_dropped_on_resume() {
+    let h = Harness::new().await;
+    let room = h.lobby().await;
+    let mut a = h.ws("alice").await;
+    a.resume(room, None, None).await;
+    h.revoked.lock().unwrap().insert("alice".into());
+    let seq = a.send("room.resume", json!({"room_id": room})).await;
+    assert_eq!(a.reply(seq).await["payload"]["code"], "session_invalid");
+    assert_eq!(a.expect_close().await, Some(1008));
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn one_room_per_user_holds_under_concurrency_and_names_may_collide() {
+    let h = Harness::new().await;
+    let post = |n: &'static str| {
+        h.rest(
+            "racer",
+            "POST".parse().unwrap(),
+            "/rooms",
+            Some(json!({"name": n, "max_players": 2})),
+        )
+    };
+    let (r1, r2, r3) = tokio::join!(post("a"), post("b"), post("c"));
+    let codes: Vec<u16> = vec![r1.0, r2.0, r3.0];
+    assert_eq!(codes.iter().filter(|c| **c == 201).count(), 1, "{codes:?}");
+    assert_eq!(codes.iter().filter(|c| **c == 409).count(), 2, "{codes:?}");
+
+    // usernames that differ only by case must not break login
+    let (st, a) = h.rest("casey", "GET".parse().unwrap(), "/me", None).await;
+    assert_eq!(st, 200);
+    let (st, b) = h.rest("CASEY", "GET".parse().unwrap(), "/me", None).await;
+    assert_eq!(st, 200, "{b}");
+    assert_ne!(a["profile"]["id"], b["profile"]["id"]);
+    assert_ne!(
+        a["profile"]["username"].as_str().unwrap().to_lowercase(),
+        b["profile"]["username"].as_str().unwrap().to_lowercase()
+    );
 }

@@ -1,11 +1,12 @@
 //! WebSocket layer: `protocol` (wire types), `hub` (channels/rooms registry),
-//! `session` (per-connection loop + handlers), `dispatcher` (event bus → sockets),
-//! `presence` (connect/disconnect grace timers).
+//! `session` (per-connection loop + handlers), `ratelimit` (token buckets),
+//! `dispatcher` (event bus → sockets), `presence` (connect/disconnect grace timers).
 
 pub mod dispatcher;
 pub mod hub;
 pub mod presence;
 pub mod protocol;
+pub mod ratelimit;
 pub mod session;
 
 use axum::{
@@ -37,7 +38,19 @@ pub async fn upgrade(
             ));
         }
     }
+    // Kept to re-validate the Kratos session on `room.resume` (a revoked session must not
+    // keep a long-lived socket alive forever).
+    let creds = session::Credentials {
+        cookie: headers
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string),
+        authorization: headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string),
+    };
     Ok(ws
         .max_message_size(64 * 1024)
-        .on_upgrade(move |socket| session::run(state, socket, profile)))
+        .on_upgrade(move |socket| session::run(state, socket, profile, creds)))
 }

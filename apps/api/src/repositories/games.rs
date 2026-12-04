@@ -96,3 +96,10 @@ pub async fn save(
         .await
         .map(|_| ())
 }
+
+/// `(room_id, version)` of every game in progress.
+pub async fn running(conn: &mut PgConnection) -> sqlx::Result<Vec<(Uuid, i32)>> {
+    sqlx::query_as("SELECT room_id, version FROM games WHERE status = 'playing'")
+        .fetch_all(conn)
+        .await
+}

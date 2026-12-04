@@ -10,4 +10,4 @@ trap 'docker stop "$NAME" >/dev/null 2>&1 || true' EXIT
 until docker exec "$NAME" pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
 sleep 2
 mkdir -p target/tmp
-TMPDIR="$PWD/target/tmp" TEST_DATABASE_URL="postgres://postgres:testpw@127.0.0.1:$PORT/postgres" cargo test --workspace "$@"
+TMPDIR="$PWD/target/tmp" TEST_DATABASE_URL="postgres://postgres:testpw@127.0.0.1:$PORT/postgres" cargo test --workspace "$@" -- --include-ignored

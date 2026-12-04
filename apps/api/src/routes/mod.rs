@@ -7,7 +7,8 @@ use axum::{
     middleware::from_fn_with_state,
     routing::{get, post},
 };
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
+use tracing::Level;
 
 use crate::{
     app::AppState,
@@ -34,6 +35,13 @@ pub fn build(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest("/api", api)
-        .layer(TraceLayer::new_for_http())
+        // Log method + path only: the query string can carry `?api_key=` (WebSocket upgrade).
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|req: &axum::http::Request<_>| {
+                    tracing::info_span!("request", method = %req.method(), path = %req.uri().path())
+                })
+                .on_response(DefaultOnResponse::new().level(Level::INFO)),
+        )
         .with_state(state)
 }

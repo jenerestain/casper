@@ -13,7 +13,7 @@ ps:
 test:          ## cargo test --workspace incl. WS integration (throwaway Postgres)
 	./infra/scripts/test-integration.sh
 lint:
-	cargo fmt --all -- --check || true
+	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
 smoke:         ## curl checks against the running compose stack
 	./infra/scripts/smoke.sh

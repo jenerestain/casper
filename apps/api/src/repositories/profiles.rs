@@ -25,6 +25,26 @@ pub async fn upsert(
     .await
 }
 
+/// Profile of a Kratos identity, if one exists.
+pub async fn find_by_kratos(
+    conn: &mut PgConnection,
+    kratos_id: Uuid,
+) -> sqlx::Result<Option<Profile>> {
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM profiles WHERE kratos_identity_id = $1"
+    ))
+    .bind(kratos_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// PostgreSQL unique_violation (e.g. a username that differs only by case).
+pub fn is_unique_violation(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c == "23505")
+}
+
 pub async fn find(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<Option<Profile>> {
     sqlx::query_as(&format!("SELECT {COLS} FROM profiles WHERE id = $1"))
         .bind(id)

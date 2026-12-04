@@ -16,6 +16,9 @@ pub struct Config {
     pub reconnect_grace: Duration,
     /// Total time (from disconnect) after which an away player forfeits.
     pub abandon_after: Duration,
+    /// Optional per-turn limit: a seat that has not moved within this time is skipped
+    /// (`rules::skip_turn`), even if it is still connected. `None` = off.
+    pub turn_timeout: Option<Duration>,
     /// Server-initiated WebSocket ping interval.
     pub heartbeat_interval: Duration,
     /// Close a socket when nothing was received for this long.
@@ -63,8 +66,9 @@ impl Config {
         let bind_addr = bind.parse().map_err(|e: std::net::AddrParseError| {
             ConfigError::Invalid("BIND_ADDR", e.to_string())
         })?;
-        let reconnect_grace = secs("RECONNECT_GRACE_SECS", 60)?;
-        let abandon_after = secs("ABANDON_AFTER_SECS", 600)?;
+        let reconnect_grace = secs("RECONNECT_GRACE_SECS", 180)?;
+        let abandon_after = secs("ABANDON_AFTER_SECS", 900)?;
+        let turn_timeout = Some(secs("TURN_TIMEOUT_SECS", 0)?).filter(|d| !d.is_zero());
         if abandon_after < reconnect_grace {
             return Err(ConfigError::Invalid(
                 "ABANDON_AFTER_SECS",
@@ -87,6 +91,7 @@ impl Config {
                 .collect(),
             reconnect_grace,
             abandon_after,
+            turn_timeout,
             heartbeat_interval: secs("HEARTBEAT_INTERVAL_SECS", 15)?,
             idle_timeout: secs("IDLE_TIMEOUT_SECS", 45)?,
         })
@@ -140,8 +145,25 @@ mod tests {
             ("KRATOS_PUBLIC_URL", "http://k:4433/"),
         ]))
         .unwrap();
-        assert_eq!(c.reconnect_grace.as_secs(), 60);
+        assert_eq!(c.reconnect_grace.as_secs(), 180);
+        assert_eq!(c.abandon_after.as_secs(), 900);
+        assert_eq!(c.turn_timeout, None, "turn timeout is off by default");
         assert_eq!(c.allowed_origins, vec!["http://a.test", "http://b.test"]);
         assert_eq!(c.kratos_public_url, "http://k:4433");
+    }
+
+    #[test]
+    fn turn_timeout_is_optional() {
+        let with = |v: &str| {
+            Config::from_lookup(lookup(&[
+                ("API_KEY", "0123456789abcdef"),
+                ("DATABASE_URL", "x"),
+                ("TURN_TIMEOUT_SECS", v),
+            ]))
+            .unwrap()
+            .turn_timeout
+        };
+        assert_eq!(with("90"), Some(Duration::from_secs(90)));
+        assert_eq!(with("0"), None);
     }
 }
