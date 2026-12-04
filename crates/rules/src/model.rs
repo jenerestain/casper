@@ -252,6 +252,8 @@ pub struct GameState {
     pub final_round: bool,
     /// Number of completed turns (including passes).
     pub turn_count: u32,
+    /// Consecutive passes; a full round of passes (nobody can move) ends the game.
+    pub consecutive_passes: u8,
     /// Filled when `phase == GameOver`. More than one entry = shared win.
     pub winners: Vec<PlayerId>,
 }

@@ -60,6 +60,7 @@ pub fn new_game(player_count: u8, seed: u64) -> Result<GameState, RuleError> {
         phase: Phase::Main,
         final_round: false,
         turn_count: 0,
+        consecutive_passes: 0,
         winners: Vec::new(),
     })
 }
