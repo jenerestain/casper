@@ -10,6 +10,7 @@ pub async fn set(
     png: &[u8],
     etag: &str,
     kind: &str,
+    preset: i16,
 ) -> sqlx::Result<Profile> {
     let version: i64 = sqlx::query_scalar("SELECT nextval('avatar_version_seq')")
         .fetch_one(&mut *conn)
@@ -27,7 +28,7 @@ pub async fn set(
     .bind(kind)
     .execute(&mut *conn)
     .await?;
-    profiles::set_avatar_version(conn, profile, version).await
+    profiles::set_avatar_version(conn, profile, version, preset).await
 }
 
 pub async fn clear(conn: &mut PgConnection, profile: Uuid) -> sqlx::Result<()> {
@@ -35,7 +36,7 @@ pub async fn clear(conn: &mut PgConnection, profile: Uuid) -> sqlx::Result<()> {
         .bind(profile)
         .execute(&mut *conn)
         .await?;
-    profiles::set_avatar_version(conn, profile, 0)
+    profiles::set_avatar_version(conn, profile, 0, 0)
         .await
         .map(|_| ())
 }

@@ -3,7 +3,8 @@ use uuid::Uuid;
 
 use crate::models::Profile;
 
-const COLS: &str = "id, kratos_identity_id, username, email, display_name, avatar_v, created_at";
+const COLS: &str =
+    "id, kratos_identity_id, username, email, display_name, avatar_v, avatar_preset, created_at";
 
 pub async fn upsert(
     conn: &mut PgConnection,
@@ -73,12 +74,14 @@ pub async fn set_avatar_version(
     conn: &mut PgConnection,
     id: Uuid,
     version: i64,
+    preset: i16,
 ) -> sqlx::Result<Profile> {
     sqlx::query_as(&format!(
-        "UPDATE profiles SET avatar_v = $2, updated_at = now() WHERE id = $1 RETURNING {COLS}"
+        "UPDATE profiles SET avatar_v = $2, avatar_preset = $3, updated_at = now() WHERE id = $1 RETURNING {COLS}"
     ))
     .bind(id)
     .bind(version)
+    .bind(preset)
     .fetch_one(conn)
     .await
 }

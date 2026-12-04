@@ -11,14 +11,12 @@ export function AvatarSection({ me, onProfile }: { me: Profile; onProfile: (p: P
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<number | null>(null);
 
-  const run = async (key: string, fn: () => Promise<Profile>, done: string, preset: number | null = null) => {
+  const run = async (key: string, fn: () => Promise<Profile>, done: string) => {
     setBusy(key);
     setError(null);
     try {
       onProfile(await fn());
-      setChosen(preset);
       toast.success(done);
     } catch (e) {
       setError(describeError(e));
@@ -65,7 +63,7 @@ export function AvatarSection({ me, onProfile }: { me: Profile; onProfile: (p: P
         </Text>
         <Grid cols={4} gap={2} role="group" aria-label="Preset pictures">
           {Array.from({ length: PRESET_COUNT }, (_, i) => i + 1).map((n) => (
-            <ToggleTile key={n} pressed={chosen === n} disabled={busy !== null} aria-label={`Preset picture ${n}`} onClick={() => void run(`preset-${n}`, () => api.chooseAvatarPreset(n), 'Picture updated', n)} data-testid={`avatar-preset-${n}`}>
+            <ToggleTile key={n} pressed={me.avatar_v > 0 && me.avatar_preset === n} disabled={busy !== null} aria-label={`Preset picture ${n}`} onClick={() => void run(`preset-${n}`, () => api.chooseAvatarPreset(n), 'Picture updated')} data-testid={`avatar-preset-${n}`}>
               <img src={presetSrc(n)} alt="" width={64} height={64} className="pixelated size-10 rounded-sm" />
             </ToggleTile>
           ))}

@@ -79,6 +79,8 @@ export interface Profile {
   display_name: string;
   /** picture version; 0 = none (show initials) */
   avatar_v: number;
+  /** 1..8 when the picture is a preset (so it can be highlighted after a reload), else 0 */
+  avatar_preset?: number;
   email?: string;
   created_at: string;
 }

@@ -2,7 +2,10 @@
 //! the key middleware and require `?t=<avatar token>` instead (docs/protocol.md §8).
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{
+        Path, Query, State,
+        rejection::{PathRejection, QueryRejection},
+    },
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -15,6 +18,10 @@ use crate::{
     services::avatar_service::{self, PRESET_COUNT},
     validators::AvatarQuery,
 };
+
+fn bad_input<E>(_: E) -> AppError {
+    AppError::bad_request("invalid_request", "Malformed avatar URL (id, v or t)")
+}
 
 fn check_token(s: &AppState, q: &AvatarQuery) -> AppResult<()> {
     match q.t.as_deref() {
@@ -54,10 +61,11 @@ fn image_response(headers: &HeaderMap, png: Vec<u8>, etag: &str, cache: &'static
 
 pub async fn show(
     State(s): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(q): Query<AvatarQuery>,
+    id: Result<Path<Uuid>, PathRejection>,
+    q: Result<Query<AvatarQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
+    let (Path(id), Query(q)) = (id.map_err(bad_input)?, q.map_err(bad_input)?);
     check_token(&s, &q)?;
     let a = s
         .avatars
@@ -75,10 +83,11 @@ pub async fn show(
 
 pub async fn preset(
     State(s): State<AppState>,
-    Path(n): Path<u8>,
-    Query(q): Query<AvatarQuery>,
+    n: Result<Path<u8>, PathRejection>,
+    q: Result<Query<AvatarQuery>, QueryRejection>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
+    let (Path(n), Query(q)) = (n.map_err(bad_input)?, q.map_err(bad_input)?);
     check_token(&s, &q)?;
     if !(1..=PRESET_COUNT).contains(&n) {
         return Err(AppError::not_found("avatar_not_found", "No such preset"));

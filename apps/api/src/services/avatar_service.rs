@@ -194,9 +194,9 @@ impl AvatarService {
         }
     }
 
-    async fn store(&self, id: Uuid, png: &[u8], kind: &str) -> AppResult<Profile> {
+    async fn store(&self, id: Uuid, png: &[u8], kind: &str, preset: i16) -> AppResult<Profile> {
         let mut tx = self.pool.begin().await?;
-        let p = avatars::set(&mut tx, id, png, &etag_of(png), kind).await?;
+        let p = avatars::set(&mut tx, id, png, &etag_of(png), kind, preset).await?;
         tx.commit().await?;
         self.bus.publish(AppEvent::ProfileChanged { user_id: id });
         Ok(p)
@@ -217,11 +217,11 @@ impl AvatarService {
         })
         .await
         .map_err(AppError::internal)??;
-        self.store(id, &png, "upload").await
+        self.store(id, &png, "upload", 0).await
     }
 
     pub async fn set_preset(&self, id: Uuid, n: u8) -> AppResult<Profile> {
-        self.store(id, &preset_png(n), "preset").await
+        self.store(id, &preset_png(n), "preset", i16::from(n)).await
     }
 
     pub async fn remove(&self, id: Uuid) -> AppResult<Profile> {

@@ -11,6 +11,8 @@ pub struct Profile {
     pub display_name: String,
     /// Version of the stored picture; 0 = none (initials). See docs/protocol.md §8.
     pub avatar_v: i64,
+    /// 1..=8 when the picture is a preset, else 0 (upload or none).
+    pub avatar_preset: i16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     #[serde(skip)]

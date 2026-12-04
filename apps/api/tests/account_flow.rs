@@ -240,6 +240,21 @@ async fn avatar_upload_is_processed_stored_served_with_etag_and_removable() {
         .await;
     assert_eq!(st, 200, "{p}");
     assert!(p["profile"]["avatar_v"].as_i64().unwrap() > v2);
+    // the chosen preset survives a reload (GET /api/me)
+    assert_eq!(h.me("alice").await["profile"]["avatar_preset"], 3);
+    // a malformed ?v= is a JSON error envelope, not a plain-text framework error
+    let bad = h
+        .http
+        .get(h.url(&format!(
+            "/avatars/{}?v=abc&t={token}",
+            p["profile"]["id"].as_str().unwrap()
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    let body: Value = bad.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "invalid_request");
     let (st, e) = h
         .json(
             "alice",
@@ -273,6 +288,7 @@ async fn avatar_upload_is_processed_stored_served_with_etag_and_removable() {
     let (st, rm) = h
         .json("alice", "DELETE".parse().unwrap(), "/me/avatar", None)
         .await;
+    assert_eq!(rm["profile"]["avatar_preset"], 0);
     assert_eq!(st, 200);
     assert_eq!(rm["profile"]["avatar_v"], 0);
     assert_eq!(h.img(&id, v2, &token, None).await.status(), 404);

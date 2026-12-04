@@ -195,13 +195,16 @@ describe('AvatarSection', () => {
   });
   it('shows server errors, picks presets and removes the picture', async () => {
     vi.spyOn(api, 'uploadAvatar').mockRejectedValue(Object.assign(new Error('x'), {}));
-    const preset = vi.spyOn(api, 'chooseAvatarPreset').mockResolvedValue(me({ avatar_v: 9 }));
+    const preset = vi.spyOn(api, 'chooseAvatarPreset').mockResolvedValue(me({ avatar_v: 9, avatar_preset: 3 }));
     const remove = vi.spyOn(api, 'removeAvatar').mockResolvedValue(me({ avatar_v: 0 }));
     const onProfile = vi.fn();
     const { rerender } = render(withToasts(<AvatarSection me={me({ avatar_v: 9 })} onProfile={onProfile} />));
     fireEvent.click(screen.getByTestId('avatar-preset-3'));
     await waitFor(() => expect(preset).toHaveBeenCalledWith(3));
-    await waitFor(() => expect(screen.getByTestId('avatar-preset-3')).toHaveAttribute('aria-pressed', 'true'));
+    // the highlight comes from the profile (so it survives a reload), not from local state
+    expect(screen.getByTestId('avatar-preset-3')).toHaveAttribute('aria-pressed', 'false');
+    rerender(withToasts(<AvatarSection me={me({ avatar_v: 9, avatar_preset: 3 })} onProfile={onProfile} />));
+    expect(screen.getByTestId('avatar-preset-3')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByTestId('avatar-remove'));
     await waitFor(() => expect(remove).toHaveBeenCalled());
     rerender(withToasts(<AvatarSection me={me({ avatar_v: 0 })} onProfile={onProfile} />));
