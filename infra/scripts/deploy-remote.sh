@@ -72,6 +72,9 @@ if [[ ! -d $release ]]; then
 fi
 
 compose=(docker compose --project-name casper --env-file "$PWD/.env" -f "$release/docker-compose.yml")
+if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?CASPER_PROXY_NETWORK[[:blank:]]*=' .env; then
+  compose+=(-f "$release/docker-compose.proxy.yml")
+fi
 "${compose[@]}" up -d --build --wait --wait-timeout 180
 "${compose[@]}" ps --all
 echo "Casper ($revision): $origin"

@@ -63,6 +63,29 @@ Kratos `--dev` for HTTP-compatible cookies. If clipboard access is unavailable,
 enter the room code manually. If the IP or port changes, update the bind address,
 port, and origin in the remote `.env` before redeploying.
 
+### Connect a tunnel on the same Docker host
+
+For a tunnel client such as Pangolin's Newt, set
+`CASPER_PROXY_NETWORK=<existing-network-name>` in the deployment `.env` to
+the Docker network the tunnel client already uses. The remote deploy script
+automatically includes the proxy overlay when that setting is present in
+the remote `.env`. If you run Compose directly, include the overlay:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d --build
+```
+
+Point the tunnel resource at **`casper-nginx:80`** over HTTP. Only Casper's
+nginx joins the external network; it also keeps its normal host port binding
+and its connection to the private Casper network. nginx rate limits use the
+connecting peer address, so forwarded users share the tunnel peer's limit.
+
+The overlay sets up connectivity. Browser login and WebSockets still use
+`CASPER_PUBLIC_URL`; for a public HTTPS origin, configure the game's public
+URL and Kratos for HTTPS as described above. The remote development script
+expects a plain HTTP origin. To disconnect the tunnel, remove the
+`CASPER_PROXY_NETWORK` line and redeploy without the overlay.
+
 ## Develop and test
 
 ```sh
