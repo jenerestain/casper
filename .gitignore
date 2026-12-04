@@ -12,6 +12,11 @@ node_modules/
 dist/
 .astro/
 
+# test outputs
+test-results/
+playwright-report/
+coverage/
+
 # editors / os
 .idea/
 .vscode/

@@ -2,12 +2,21 @@
 # Deploy a committed Casper snapshot over SSH, keeping configuration and data on the server.
 set -euo pipefail
 
-host=${CASPER_DEPLOY_HOST:-root@192.168.0.32}
-path=${CASPER_DEPLOY_PATH:-/root/services/casper}
-port=${CASPER_DEPLOY_PORT:-18088}
+host=${CASPER_DEPLOY_HOST:?Set CASPER_DEPLOY_HOST to the SSH destination.}
+path=${CASPER_DEPLOY_PATH:?Set CASPER_DEPLOY_PATH to the remote installation directory.}
+bind=${CASPER_DEPLOY_BIND_ADDR:?Set CASPER_DEPLOY_BIND_ADDR to the remote IPv4 address.}
+port=${CASPER_DEPLOY_PORT:?Set CASPER_DEPLOY_PORT to an available TCP port.}
 
 if [[ $path != /* || $path == / || ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
   echo "Set an absolute CASPER_DEPLOY_PATH and a valid CASPER_DEPLOY_PORT." >&2
+  exit 1
+fi
+octet='(0|[1-9][0-9]{0,2})'
+if [[ ! $bind =~ ^$octet\.$octet\.$octet\.$octet$ ]] ||
+   (( BASH_REMATCH[1] > 255 || BASH_REMATCH[2] > 255 ||
+      BASH_REMATCH[3] > 255 || BASH_REMATCH[4] > 255 )) ||
+   [[ $bind == 0.0.0.0 ]]; then
+  echo "Set CASPER_DEPLOY_BIND_ADDR to a specific IPv4 address." >&2
   exit 1
 fi
 
@@ -18,12 +27,8 @@ set -euo pipefail
 path=$1
 port=$2
 revision=$3
+bind=$4
 docker compose version
-bind=$(tailscale ip -4)
-if [[ ! $bind =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
-  echo "Tailscale did not return a tailnet IPv4 address." >&2
-  exit 1
-fi
 origin=http://$bind:$port
 
 mkdir -p "$path/releases"
@@ -73,5 +78,5 @@ echo "Casper ($revision): $origin"
 REMOTE
 )
 
-printf -v remote_command 'bash -c %q -- %q %q %q' "$remote_script" "$path" "$port" "$revision"
+printf -v remote_command 'bash -c %q -- %q %q %q %q' "$remote_script" "$path" "$port" "$revision" "$bind"
 git archive "$revision" | ssh -o BatchMode=yes -- "$host" "$remote_command"

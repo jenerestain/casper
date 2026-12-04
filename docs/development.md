@@ -1,0 +1,79 @@
+# Developing Casper
+
+Casper uses a Rust (Axum) API with WebSockets, Postgres, Ory Kratos, nginx,
+and Docker Compose. The [frontend](../apps/web) uses Astro, React, Tailwind, and
+Three.js. See the [pixel-art design system](../apps/web/DESIGN_SYSTEM.md).
+
+## Run locally
+
+```sh
+make env                       # creates .env with random secrets (git-ignored)
+docker compose up -d --build
+make smoke                     # curl checks through nginx
+```
+
+- Open [http://localhost:8088](http://localhost:8088). The app is at `/`,
+  the API is at `/api` (needs `X-Api-Key`, see `.env`), and Kratos is at `/.ory/`.
+- Change the bind address or port with `CASPER_BIND_ADDR` or `CASPER_HTTP_PORT`
+  in `.env`. Update `CASPER_PUBLIC_URL` to match the browser URL.
+- For recovery and verification emails, set `KRATOS_COURIER_SMTP_URI` in `.env`
+  to your SMTP server. It's optional for local play.
+- `docker compose down -v` resets everything, including database volumes.
+- Web only: `docker compose up -d --build web` (Astro builds static files that
+  nginx serves).
+
+## Play from your phone or another device
+
+Three settings in `.env` determine whether another device can log in and
+connect. The API prints the effective WebSocket origin allowlist at startup
+(`docker compose logs api | grep -i origin`).
+
+| Setting | What to put there |
+| --- | --- |
+| `CASPER_BIND_ADDR` | The address nginx listens on. `127.0.0.1` means this machine only; `0.0.0.0` means all interfaces. For a private game, use the host's LAN or tailnet IP. |
+| `CASPER_PUBLIC_URL` | The exact origin you open in the browser: scheme, host, and port, with no path or trailing slash (for example, `http://game.example.test:8088`). The API checks WebSocket upgrades against this origin, and Kratos uses it for redirects and cookie scope. A mismatch can cause `403 origin_not_allowed` or a login redirect to the wrong host. |
+| `KRATOS_DEV_FLAG` | For plain HTTP on a non-localhost address, set `--dev` so Kratos issues HTTP-compatible cookies. For HTTPS behind a TLS terminator, leave it empty and use `https://` in `CASPER_PUBLIC_URL`. |
+
+After changing the settings, run `docker compose up -d --build` to recreate
+the affected services. Open the same URL on every device.
+
+The optional timing settings are in seconds: `RECONNECT_GRACE_SECS` (180 by
+default), `ABANDON_AFTER_SECS` (900 since disconnect), and `TURN_TIMEOUT_SECS`
+(0 means off). See [the protocol docs](protocol.md) for details.
+
+## Deploy to a remote development host
+
+Set these environment variables and run `./infra/scripts/deploy-remote.sh`
+from the checkout:
+
+| Variable | Value |
+| --- | --- |
+| `CASPER_DEPLOY_HOST` | SSH destination, such as `user@host.example.test`. |
+| `CASPER_DEPLOY_PATH` | Absolute installation directory on the remote host. |
+| `CASPER_DEPLOY_BIND_ADDR` | IPv4 address assigned to the remote host, such as its LAN or tailnet IP. Use an address reachable by the players. |
+| `CASPER_DEPLOY_PORT` | TCP port for Casper; choose a free port on the first deploy. |
+
+The script sends the committed `HEAD` over SSH, builds only the `casper` Compose
+project, and waits for it to become healthy. The first deploy creates a remote
+`.env` with fresh secrets; later deploys reuse it and the database volumes.
+
+Open `http://<bind-address>:<port>` from a device that can reach the host.
+This HTTP development deployment binds to the chosen IPv4 address and uses
+Kratos `--dev` for HTTP-compatible cookies. If clipboard access is unavailable,
+enter the room code manually. If the IP or port changes, update the bind address,
+port, and origin in the remote `.env` before redeploying.
+
+## Develop and test
+
+```sh
+make test        # workspace tests, including WebSockets against throwaway Postgres
+make lint        # cargo fmt --check and clippy -D warnings
+make web-check   # typecheck, ESLint, Vitest, and production build
+make e2e         # Playwright with two browser contexts, one an iPhone 13
+```
+
+Rebuild the running web container before `make e2e`. Runtime secrets are passed
+via environment variables; [`.env.example`](../.env.example) lists placeholders.
+
+More docs: [Architecture](architecture.md) · [REST and WebSocket protocol](protocol.md) ·
+[Game rules](rules.md).

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 54" width="960" height="324" role="img" aria-labelledby="title" shape-rendering="crispEdges">
+  <title id="title">Casper — a pixel ghost and six faceted gems</title>
+  <defs>
+    <pattern id="tiles" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 0h4v4H0z" fill="#151225"/>
+      <path d="M0 0h2v2H0zm2 2h2v2H2z" fill="#19152b"/>
+    </pattern>
+    <path id="sparkle" d="M2 0h1v2h2v1H3v2H2V3H0V2h2z"/>
+    <g id="gem">
+      <path d="M3 0h6v1h2v2h1v4h-1v2H9v1H3V9H1V7H0V3h1V1h2z" fill="currentColor"/>
+      <path d="M3 1h6l2 2H1z" fill="#fff" opacity=".52"/>
+      <path d="M0 3h12L9 9H3z" fill="#080614" opacity=".28"/>
+      <path d="M4 3h4L6 8z" fill="#fff" opacity=".38"/>
+      <path d="M1 7h10v2H9v1H3V9H1z" fill="#080614" opacity=".22"/>
+    </g>
+    <path id="ghost" d="M3 1h6v1h1v1h1v8h-1v-1H9v1H8v-1H7v1H5v-1H4v1H3v-1H2V3h1z"/>
+    <g id="wordmark" fill-rule="evenodd">
+      <path d="M2 0h7v2h1v2H7V3H3v8h4v-1h3v2H9v2H2v-1H0V2h2z"/>
+      <path d="M14 0h6v2h2v12h-3v-4h-4v4h-3V2h2zm1 3v4h4V3z"/>
+      <path d="M26 0h8v3h-7v2h5v1h2v6h-2v2h-8v-3h7V8h-5V7h-2V2h2z"/>
+      <path d="M36 0h8v2h2v6h-2v1h-5v5h-3zm3 3v3h4V3z"/>
+      <path d="M48 0h10v3h-7v2h5v3h-5v3h7v3H48z"/>
+      <path d="M60 0h8v2h2v6h-2v1h1v2h1v3h-3v-2h-1v-2h-3v4h-3zm3 3v4h4V3z"/>
+    </g>
+  </defs>
+
+  <path d="M4 0h152v2h2v2h2v46h-2v2h-2v2H4v-2H2v-2H0V4h2V2h2z" fill="#0e0c1a"/>
+  <path d="M6 3h148v2h3v44h-3v2H6v-2H3V5h3z" fill="url(#tiles)"/>
+  <path d="M6 3h148v1H6zm0 47h148v1H6zM3 6h1v42H3zm153 0h1v42h-1z" fill="#483868"/>
+  <path d="M7 7h9v1H8v6H7zm137 0h9v7h-1V8h-8zM7 40h1v6h8v1H7zm145 0h1v7h-9v-1h8z" fill="#8263b3"/>
+  <path d="M23 12h15v1H23zm99 29h15v1h-15zm8-27h11v1h-11zM19 40h8v1h-8z" fill="#34284d"/>
+
+  <g fill="#8b72b5">
+    <use href="#sparkle" x="18" y="15"/>
+    <use href="#sparkle" x="135" y="20"/>
+    <use href="#sparkle" x="128" y="33"/>
+    <path d="M12 30h1v1h-1zm12 3h1v1h-1zm89-21h1v1h-1zm34 19h1v1h-1zm-8 5h1v1h-1zM36 38h1v1h-1z"/>
+  </g>
+
+  <g transform="translate(30 15) scale(1.6)">
+    <use href="#ghost" y="1.25" fill="#604289"/>
+    <use href="#ghost" fill="#c8a6ff"/>
+    <path d="M3 1h6v1H3z" fill="#ecd5ff"/>
+    <path d="M4 4h1v2H4zm3 0h1v2H7z" fill="#151225"/>
+  </g>
+  <use href="#wordmark" x="54" y="19" fill="#604289"/>
+  <use href="#wordmark" x="54" y="17" fill="#e3cdff"/>
+
+  <g transform="translate(53 38) scale(.6)">
+    <use href="#gem" color="#f4eee4"/>
+    <use href="#gem" x="18" color="#5f9dff"/>
+    <use href="#gem" x="36" color="#67e2a3"/>
+    <use href="#gem" x="54" color="#ff676f"/>
+    <use href="#gem" x="72" color="#9a80d2"/>
+    <use href="#gem" x="90" color="#ffcb55"/>
+  </g>
+  <path d="M42 41h7v1h-7zm77 0h7v1h-7z" fill="#594378"/>
+</svg>
