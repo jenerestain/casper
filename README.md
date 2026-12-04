@@ -28,3 +28,7 @@ The first player to reach **15 prestige** triggers the end. Finish the round; wh
 Copy [`.env.example`](.env.example) to `.env` and replace the `CHANGE_ME` values, or let `make env` generate it for you. Run `docker compose up -d --build`, then open [localhost:8088](http://localhost:8088).
 
 [Developer guide](docs/development.md) · [More docs](docs/)
+
+## License
+
+Casper is licensed under the [MIT License](LICENSE).
