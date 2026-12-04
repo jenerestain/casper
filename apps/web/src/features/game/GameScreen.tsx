@@ -5,6 +5,7 @@ import type { Connection } from '../../lib/connection';
 import type { ClientState } from '../../lib/store';
 import { describeEvent } from '../../game/hints';
 import { ChatPanel } from '../chat/ChatPanel';
+import { memberAvatar } from '../../lib/avatar';
 import { ActionDock } from './ActionDock';
 import { BoardCanvas } from './BoardCanvas';
 import { DiscardModal, NobleChoiceModal, NobleInspectModal, ResultsModal, type ResultRow } from './dialogs';
@@ -81,6 +82,7 @@ export function GameScreen({ conn, state, onLeave, onResign, roomName }: GameScr
       messages={state.chat}
       pending={state.pendingChat}
       meId={meId}
+      avatarOf={(uid) => memberAvatar(state.room?.members, uid)}
       onSend={sendChat}
       onRetry={retryChat}
       onDismiss={(p) => conn.store.dispatch({ kind: 'local/chat_dismiss', client_msg_id: p.client_msg_id })}

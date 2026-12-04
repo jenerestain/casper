@@ -1,4 +1,5 @@
 import { Badge, GemIcon, Icon, Inline, PlayerCard, Stack } from '../../design-system';
+import { memberAvatar } from '../../lib/avatar';
 import type { GameState } from '../../lib/protocol';
 import type { ClientState } from '../../lib/store';
 import { bonuses, tokenTotal } from '../../game/hints';
@@ -21,7 +22,7 @@ export function OpponentStrip({ game, state, nameOfSeat }: { game: GameState; st
           return (
             <PlayerCard key={seat} role="listitem" data-testid={`player-${seat}`} data-turn={turn} data-forfeited={forfeited} active={turn && !forfeited} dimmed={forfeited}>
               <Stack gap={1} className="max-sm:gap-0.5">
-                <PlayerBadge name={nameOfSeat(seat)} presence={presence} you={you} turn={turn && game.status === 'playing'} />
+                <PlayerBadge name={nameOfSeat(seat)} avatar={memberAvatar(state.room?.members, uid)} presence={presence} you={you} turn={turn && game.status === 'playing'} />
                 <Inline gap={3} justify="between">
                   <Inline gap={1} title="Prestige">
                     <Icon name="star" size={16} className="text-warning" />
