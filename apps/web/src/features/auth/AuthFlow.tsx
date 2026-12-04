@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from 'react';
 import { Badge, Button, Card, Container, Heading, Inline, Spinner, Stack, Text } from '../../design-system';
+import { mailEnabled } from '../../lib/config';
 import { go } from '../../lib/nav';
 import { Logo } from '../Logo';
 import { createFlow, FlowError, getFlow, kratosErrorId, safeReturn, submitFlow, type Flow, type FlowKind } from '../../lib/kratos';
@@ -41,7 +42,40 @@ const pathOf = (raw: string | undefined): string | null => {
   }
 };
 
+/** Without server-side mail, recovery/verification would wait for a message that never comes: say so instead. */
+function MailUnavailable() {
+  return (
+    <main>
+      <Container size="sm" className="flex min-h-dvh flex-col justify-center py-8">
+        <Stack gap={6} align="center">
+          <a href="/" aria-label="Casper home">
+            <Logo />
+          </a>
+          <Card className="w-full" padding={5}>
+            <Stack gap={4}>
+              <Heading level={1} tone="primary">
+                Email is not set up
+              </Heading>
+              <Text tone="muted" data-testid="mail-unavailable">
+                This server cannot send email, so account recovery and email verification are unavailable. Ask the person who runs this server to reset your password.
+              </Text>
+              <a className="text-accent underline" href="/auth/login">
+                Back to log in
+              </a>
+            </Stack>
+          </Card>
+        </Stack>
+      </Container>
+    </main>
+  );
+}
+
 export default function AuthFlow({ kind }: { kind: AuthKind }) {
+  if ((kind === 'recovery' || kind === 'verification') && !mailEnabled()) return <MailUnavailable />;
+  return <AuthFlowInner kind={kind} />;
+}
+
+function AuthFlowInner({ kind }: { kind: AuthKind }) {
   const params = useMemo(() => (typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search)), []);
   const returnTo = safeReturn(params.get('return'));
   const wantsReturn = params.get('return') !== null;
@@ -172,7 +206,7 @@ export default function AuthFlow({ kind }: { kind: AuthKind }) {
               )}
               {LINKS[kind] && !refresh ? (
                 <Stack gap={1} align="center">
-                  {LINKS[kind]!.map((l) => (
+                  {LINKS[kind]!.filter((l) => l.href !== '/auth/recovery' || mailEnabled()).map((l) => (
                     <Text key={l.href} size="sm" tone="muted">
                       {l.text}{' '}
                       <a className="text-accent underline" href={l.href}>

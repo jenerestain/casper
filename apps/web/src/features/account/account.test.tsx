@@ -45,10 +45,53 @@ const withToasts = (ui: React.ReactNode) => <ToastProvider>{ui}</ToastProvider>;
 
 const jsonRes = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+const setMail = (on: boolean | undefined) => {
+  window.__CASPER__ = { apiBase: '/api', wsPath: '/api/ws', kratosBase: '/.ory', apiKey: 'k', mailEnabled: on };
+};
+
 beforeEach(() => {
   setAvatarToken('tok123');
+  setMail(true);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  delete window.__CASPER__;
+});
+
+describe('mail-optional deployments', () => {
+  const loginFlow: Flow = {
+    id: 'l1',
+    type: 'browser',
+    state: 'choose_method',
+    ui: { action: 'http://localhost:8088/.ory/self-service/login?flow=l1', method: 'POST', nodes: [node('default', 'csrf_token', 'hidden', { value: 't' }), node('password', 'identifier', 'text', { required: true }, 'ID'), node('password', 'method', 'submit', { value: 'password' }, 'Log in')] },
+  };
+  const stubLogin = () => vi.stubGlobal('fetch', vi.fn(async () => jsonRes(200, loginFlow)));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('without SMTP: no "Forgot it?" link, and /auth/recovery explains instead of starting a flow', async () => {
+    setMail(false);
+    stubLogin();
+    render(<AuthFlow kind="login" />);
+    await screen.findByLabelText('ID');
+    expect(screen.queryByText('Recover account')).toBeNull();
+    expect(screen.getByText('Create an account')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AuthFlow kind="recovery" />);
+    expect(screen.getByTestId('mail-unavailable')).toBeInTheDocument();
+    render(<AuthFlow kind="verification" />);
+    expect(screen.getAllByTestId('mail-unavailable')).toHaveLength(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('with SMTP: the recovery link is shown', async () => {
+    stubLogin();
+    render(<AuthFlow kind="login" />);
+    await screen.findByLabelText('ID');
+    expect(screen.getByText('Recover account')).toBeInTheDocument();
+  });
+});
 
 describe('avatar helpers', () => {
   it('builds immutable image URLs only when a picture exists and the token is known', () => {

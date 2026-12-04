@@ -16,6 +16,8 @@ services:
       CASPER_WEB_PORT: ${CASPER_WEB_PORT:-3001}
       KRATOS_PUBLIC_PORT: ${KRATOS_PUBLIC_PORT:-4433}
       CASPER_API_KEY: ${CASPER_API_KEY:?set CASPER_API_KEY in .env}
+      # "1" when mail is configured (recovery/verification offered by the web app); never the SMTP URI itself.
+      CASPER_MAIL_ENABLED: ${KRATOS_COURIER_SMTP_URI:+1}
       CASPER_TRUSTED_PROXY_CIDR: ${CASPER_TRUSTED_PROXY_CIDR:-127.0.0.1/32}
       CASPER_TRUSTED_PROXY_CHAIN_CIDRS: ${CASPER_TRUSTED_PROXY_CHAIN_CIDRS:-}
       NGINX_ENVSUBST_FILTER: ^CASPER_|^KRATOS_
@@ -23,9 +25,9 @@ services:
       - ./infra/nginx/15-casper-proxy-chain.sh:/docker-entrypoint.d/15-casper-proxy-chain.sh:ro
       - ./infra/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
     depends_on:
-      api: { condition: service_healthy }
-      kratos: { condition: service_healthy }
-      web: { condition: service_healthy }
+      api: { condition: service_healthy, restart: true }
+      kratos: { condition: service_healthy, restart: true }
+      web: { condition: service_healthy, restart: true }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
       interval: 10s
@@ -92,6 +94,7 @@ services:
       KRATOS_SECRET_CIPHER: ${KRATOS_SECRET_CIPHER:?set KRATOS_SECRET_CIPHER}
       # Optional. Recovery/verification mails need a real SMTP server here (see .env.example); unset = mails are queued and never delivered.
       KRATOS_COURIER_SMTP_URI: ${KRATOS_COURIER_SMTP_URI:-}
+      KRATOS_COURIER_FROM: ${KRATOS_COURIER_FROM:-no-reply@example.invalid}
     volumes:
       - ./infra/kratos:/etc/config/kratos:ro
     depends_on:

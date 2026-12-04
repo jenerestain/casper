@@ -24,7 +24,7 @@ selfservice:
       config:
         haveibeenpwned_enabled: false
     code:
-      enabled: true
+      enabled: ${KRATOS_MAIL_ENABLED}
   flows:
     error:
       ui_url: ${CASPER_PUBLIC_URL}/auth/error
@@ -32,11 +32,11 @@ selfservice:
       ui_url: ${CASPER_PUBLIC_URL}/settings
       privileged_session_max_age: 15m
     recovery:
-      enabled: true
+      enabled: ${KRATOS_MAIL_ENABLED}
       use: code
       ui_url: ${CASPER_PUBLIC_URL}/auth/recovery
     verification:
-      enabled: true
+      enabled: ${KRATOS_MAIL_ENABLED}
       use: code
       ui_url: ${CASPER_PUBLIC_URL}/auth/verification
       after:
@@ -84,7 +84,7 @@ identity:
 courier:
   smtp:
     connection_uri: ${KRATOS_COURIER_SMTP_URI}
-    from_address: no-reply@casper.local
+    from_address: ${KRATOS_COURIER_FROM}
     from_name: Casper
 
 hashers:

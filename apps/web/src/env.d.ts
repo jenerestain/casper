@@ -5,6 +5,7 @@ interface CasperRuntimeConfig {
   wsPath: string;
   kratosBase: string;
   apiKey: string;
+  mailEnabled?: boolean;
 }
 
 interface Window {

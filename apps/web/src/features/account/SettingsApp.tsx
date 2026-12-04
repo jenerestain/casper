@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'r
 import { Avatar, Button, Container, Field, Grid, IconButton, Inline, Input, Modal, Panel, Spinner, Stack, Text, ToastProvider, useToast } from '../../design-system';
 import { api, ApiError } from '../../lib/api';
 import { avatarSrc } from '../../lib/avatar';
+import { mailEnabled } from '../../lib/config';
 import { describeError } from '../../lib/errors';
 import { createFlow, getFlow, loginUrl, logout, reauthUrl, type Flow } from '../../lib/kratos';
 import type { Profile } from '../../lib/protocol';
@@ -132,7 +133,7 @@ function SettingsInner() {
                 <Stack gap={4}>
                   {hasSection(flow, 'profile') ? (
                     <Panel title="Username & email">
-                      <FlowSection flow={flow} section="profile" onOutcome={(o, s) => void onOutcome(o, s)} testId="settings-profile-form" hint="Your username and email are what you log in with. A new email address has to be verified." />
+                      <FlowSection flow={flow} section="profile" onOutcome={(o, s) => void onOutcome(o, s)} testId="settings-profile-form" hint={`Your username and email are what you log in with.${mailEnabled() ? ' A new email address has to be verified.' : ''}`} />
                     </Panel>
                   ) : null}
                   {hasSection(flow, 'password') ? (

@@ -6,9 +6,13 @@ export interface RuntimeConfig {
   wsPath: string;
   kratosBase: string;
   apiKey: string;
+  /** true when the server has SMTP configured: account recovery / email verification are offered */
+  mailEnabled?: boolean;
 }
 
 const DEFAULTS: RuntimeConfig = { apiBase: '/api', wsPath: '/api/ws', kratosBase: '/.ory', apiKey: '' };
+
+export const mailEnabled = (): boolean => getConfig().mailEnabled === true;
 
 export function getConfig(): RuntimeConfig {
   const injected = typeof window !== 'undefined' ? window.__CASPER__ : undefined;
