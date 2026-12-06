@@ -41,9 +41,8 @@ export function CostPips({ cost, discount }: { cost: readonly number[]; discount
         if (raw === 0) return null;
         const left = discount ? (discount[i] ?? raw) : raw;
         return (
-          <span key={c} className={cx('inline-flex items-center gap-0.5 rounded-sm border-2 border-bg px-1 text-2xs font-bold', c === 'white' ? 'text-on-primary' : 'text-text', left === 0 && 'opacity-50')} style={{ background: `var(--color-gem-${c})` }} title={`${gemLabel(c)} ${left}/${raw}`}>
+          <span key={c} className={cx('inline-flex items-center gap-0.5 rounded-sm border-2 border-bg px-1 text-2xs font-bold', c === 'white' ? 'text-on-primary' : 'text-text', left === 0 && 'opacity-50')} style={{ background: `var(--color-gem-${c})` }} title={discount && left !== raw ? `${gemLabel(c)}: ${left} of ${raw} still to pay (discounts cover ${raw - left})` : `${gemLabel(c)}: ${raw}`}>
             {left}
-            {discount && left !== raw ? <s className="opacity-60">{raw}</s> : null}
           </span>
         );
       })}
