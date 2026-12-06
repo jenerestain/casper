@@ -39,7 +39,7 @@ Pixel-art ("8-bit") UI built from **tokens → primitives → feature components
 |---|---|
 | Layout | `Box`, `Stack`, `Inline`, `Grid`, `Container`, `Divider`, `Spacer`, `VisuallyHidden` |
 | Typography | `Text` (size/tone/weight/pixel/truncate), `Heading` (level 1–4, pixel font) |
-| Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `ToggleTile` (pressable tile with selected state + count badge; `StaticTile` for the inert variant), `Input`, `Select`, `Field` (label + hint/error wiring), `Slider` (native range, pixel thumb, 44 px hit area), `Tabs` (roving tabindex) |
+| Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `ToggleTile` (pressable tile with selected state + count badge; `StaticTile` for the inert variant), `Input`, `Select`, `Checkbox` (labelled, whole row is a 44 px target, optional hint), `Field` (label + hint/error wiring), `Slider` (native range, pixel thumb, 44 px hit area), `Tabs` (roving tabindex) |
 | Surfaces | `Card`, `Panel` (title bar + actions), `EmptyState`, `PlayerCard` (player strip panel) |
 | Feedback | `Badge`, `Avatar` (+ presence dot), `Spinner`, `Progress`, `ConnectionBanner`, `ToastProvider`/`useToast` |
 | Overlays | `Modal` (centered / bottom on phones, focus trap, Esc, scroll lock, `dismissible={false}` for mandatory steps), `Sheet` (bottom or right drawer) |

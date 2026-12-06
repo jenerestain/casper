@@ -45,6 +45,8 @@ Bodies that fail JSON parsing at the HTTP layer (malformed JSON/wrong content-ty
 | `not_authenticated` | 401 | no session cookie/token |
 | `session_invalid` | 401 | Kratos rejected the session |
 | `auth_unavailable` | 503 | Kratos unreachable |
+| `kicked_from_room` | 403 | the host removed you from this room; joining it (by id or code) is refused for the room's lifetime |
+| `cannot_kick_self` | 400 | the host tried to kick themself (leave instead) |
 | `validation_failed` | 422 | `details` = `{ field: ["msg", …] }` |
 | `bad_status` | 400 | unknown `?status=` |
 | `room_not_found` / `game_not_found` / `profile_not_found` | 404 | |
@@ -87,10 +89,11 @@ All responses are JSON objects. 2xx bodies below; errors per §2. `{id}` is a ro
 | `GET /api/avatars/{profile_id}?v=<avatar_v>&t=<avatar_token>` | – | `image/png` | **no `X-Api-Key`/cookie** (an `<img>` cannot send headers): authorised by `t`; `ETag`, `If-None-Match` → 304; `Cache-Control: private, max-age=31536000, immutable` when `v` is the current version, `no-cache` otherwise; 404 `avatar_not_found` without a picture |
 | `GET /api/avatars/presets/{1..8}?t=<avatar_token>` | – | `image/png` | the preset sprites (for the picker) |
 | `GET /api/rooms?status=lobby` | – | `{ rooms: RoomSummary[] }` | `status` ∈ lobby (default), playing, finished; newest first, max 100 |
-| `POST /api/rooms` | `{name (1–40), max_players (2–4, default 4)}` | `201 {room: RoomDetail}` | caller becomes host + member; `409 already_in_room` |
-| `POST /api/rooms/join` | `{code}` (6 chars, case-insensitive) | `{room}` | |
+| `POST /api/rooms` | `{name (1–40), max_players (2–4, default 4), private (bool, default false)}` | `201 {room: RoomDetail}` | caller becomes host + member; `409 already_in_room`. A **private** room is never returned by `GET /api/rooms`, never sent to `lobby.*` events, and gets a 10-character code (public: 6); its id is a random UUID v4 |
+| `POST /api/rooms/join` | `{code}` (6 or 10 chars, case-insensitive) | `{room}` | `403 kicked_from_room` if the host removed you |
 | `GET /api/rooms/{id}` | – | `{room}` | members only |
-| `POST /api/rooms/{id}/join` | – | `{room}` | idempotent if already a member |
+| `POST /api/rooms/{id}/join` | – | `{room}` | idempotent if already a member; this is what an invite link (`/room?id=<id>`) does; `403 kicked_from_room` if kicked |
+| `DELETE /api/rooms/{id}/members/{user_id}` | – | `{room}` | **kick**: host only (`403 not_host`; `403 not_a_member` for outsiders), not yourself (`400 cannot_kick_self`), target must be a member (`404 not_a_member`), **waiting room only** (`409 game_in_progress`). Removes the member and bans them from this room. Broadcasts `room.updated`; the target's sockets get `room.kicked` and are closed with code **4003** |
 | `POST /api/rooms/{id}/leave` | – | `{ok:true}` | lobby only (`409 game_in_progress` otherwise); last member leaving deletes the room; host leaving hands host to the earliest remaining member; no-op for finished rooms |
 | `POST /api/rooms/{id}/start` | – | `{room}` | host only, 2–4 members; seats are assigned by join order (seat 0 moves first) |
 | `POST /api/rooms/{id}/resign` | – | `{ok:true}` | forfeit the running game |
@@ -103,9 +106,9 @@ Joining/leaving/starting via REST is the **only** way to change membership; WebS
 
 ```ts
 type Profile = { id, username, display_name, avatar_v, avatar_preset, email?, created_at }  // email only on /api/me; avatar_v 0 = no picture; avatar_preset 1..8 when the picture is a preset, else 0
-type RoomSummary = { id, name, host_id, host_name, max_players, player_count, status, created_at }
+type RoomSummary = {  // public rooms only id, name, host_id, host_name, max_players, player_count, status, created_at }
 type RoomDetail = {
-  id, code, name, host_id, max_players,
+  id, code, name, host_id, max_players, is_private,
   status: 'lobby'|'playing'|'finished'|'closed',
   game_id: string|null, created_at, updated_at,
   members: Member[]                                                       // ordered by seat, then join time
@@ -170,6 +173,7 @@ The HTTP handshake fails (JSON error, §2) with 401/403 when the ticket (`invali
 | `room.snapshot` | room seq | `{room: RoomDetail, game: GameState\|null, chat: ChatMessage[], presence: [{user_id, state}], resumed_from_seq, you: user_id}` |
 | `room.updated` | room seq | `{room: RoomDetail}` (join/leave/host change/status change) |
 | `room.left` | 0 | `{room_id}` — *you* are no longer a member; stop using the room |
+| `room.kicked` | 0 | `{room_id, reason: "kicked_by_host"}` — *you* were kicked; the server then closes the socket with code **4003** and the client must not reconnect to that room (a `room.resume` gets `not_a_member`) |
 | `room.closed` | 0 | `{room_id}` — room deleted |
 | `presence` | room seq | `{user_id, state, grace_ms?}` |
 | `game.state` | room seq | `GameState` (per recipient) |
