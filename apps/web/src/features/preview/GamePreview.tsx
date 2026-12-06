@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Card, Icon, Inline, PlayerCard, Stack, Text, cx } from '../../design-system';
+import { Badge, Button, Card, Grid, Icon, Inline, PlayerCard, Spinner, Stack, Text } from '../../design-system';
 import { DEMO_NAMES, buildDemoFrames, demoGameState } from '../../game/demo';
 import { bonuses } from '../../game/hints';
 import { useMediaQuery } from '../../lib/hooks';
@@ -38,23 +38,56 @@ export function useDemoLoop(frameCount: number, { autoplay, visible }: { autopla
   return { index, playing, animate, setPlaying, next: () => goto(index + 1) };
 }
 
-/** True while the element is on screen and the tab is in the foreground (don't burn battery off-screen). */
-function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
+/**
+ * `visible`: on screen and the tab is in the foreground (don't burn battery off-screen).
+ * `near`: has been within `margin` of the viewport at least once (sticky) — the cue to start loading.
+ */
+function useOnScreen(ref: React.RefObject<HTMLElement | null>, margin = '200px'): { visible: boolean; near: boolean } {
+  const noIo = typeof IntersectionObserver === 'undefined';
   const [seen, setSeen] = useState(true);
+  const [near, setNear] = useState(noIo);
   const [foreground, setForeground] = useState(true);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver(([e]) => setSeen(!!e?.isIntersecting));
-    io.observe(el);
-    return () => io.disconnect();
-  }, [ref]);
+    const live = new IntersectionObserver(([e]) => setSeen(!!e?.isIntersecting));
+    const early = new IntersectionObserver(([e]) => e?.isIntersecting && setNear(true), { rootMargin: margin });
+    live.observe(el);
+    early.observe(el);
+    return () => (live.disconnect(), early.disconnect());
+  }, [ref, margin]);
   useEffect(() => {
     const on = () => setForeground(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   }, []);
-  return seen && foreground;
+  return { visible: seen && foreground, near };
+}
+
+/** Wait for an idle moment (or a short timeout where `requestIdleCallback` does not exist). */
+function useIdle(armed: boolean): boolean {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    if (!armed || idle) return;
+    const w = window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (h: number) => void };
+    if (w.requestIdleCallback) {
+      const h = w.requestIdleCallback(() => setIdle(true), { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(h);
+    }
+    const t = setTimeout(() => setIdle(true), 50);
+    return () => clearTimeout(t);
+  }, [armed, idle]);
+  return idle;
+}
+
+/** Data-saver or a very small device: don't pull three.js and a WebGL context unasked. */
+function lightweightDevice(): boolean {
+  const n = navigator as Navigator & { connection?: { saveData?: boolean }; deviceMemory?: number };
+  return !!n.connection?.saveData || (n.deviceMemory !== undefined && n.deviceMemory <= 2);
+}
+
+function Placeholder({ children }: { children: React.ReactNode }) {
+  return <div className="grid h-full place-items-center p-4 text-center">{children}</div>;
 }
 
 /**
@@ -66,7 +99,13 @@ export function GamePreview({ className }: { className?: string }) {
   const frames = useMemo(() => buildDemoFrames(), []);
   const root = useRef<HTMLDivElement>(null);
   const boardBox = useRef<HTMLDivElement>(null);
-  const visible = useOnScreen(root);
+  const { visible, near } = useOnScreen(root);
+  const idle = useIdle(near);
+  const coarse = useMediaQuery('(pointer: coarse)');
+  const [lite] = useState(lightweightDevice);
+  const [forced, setForced] = useState(false);
+  const show3d = idle && (!lite || forced);
+  const btnSize = coarse ? 'md' : 'sm';
   const { index, playing, animate, setPlaying, next } = useDemoLoop(frames.length, { autoplay: !reduced, visible });
   const frame = frames[index]!;
   const game = useMemo(() => demoGameState(frame), [frame]);
@@ -87,37 +126,60 @@ export function GamePreview({ className }: { className?: string }) {
           <Inline justify="between" gap={2}>
             <Badge tone="info">Preview</Badge>
             <Inline gap={2}>
-              <Button size="sm" variant="ghost" onClick={() => setPlaying(!playing)} aria-pressed={playing} data-testid="preview-toggle" aria-label={playing ? 'Pause preview' : 'Play preview'}>
+              <Button size={btnSize} variant="ghost" onClick={() => setPlaying(!playing)} data-testid="preview-toggle" aria-label={playing ? 'Pause preview' : 'Play preview'}>
                 {playing ? 'Pause' : 'Play'}
               </Button>
-              <Button size="sm" variant="secondary" onClick={next} data-testid="preview-next" aria-label="Show next move">
+              <Button size={btnSize} variant="secondary" onClick={next} data-testid="preview-next" aria-label="Show next move">
                 Next move
               </Button>
             </Inline>
           </Inline>
 
           <div ref={boardBox} className="relative w-full overflow-hidden rounded-md border-2 border-line bg-bg" style={{ aspectRatio: aspect }} data-testid="preview-board">
-            <Suspense fallback={<div className="grid h-full place-items-center text-xs text-muted">Setting the table…</div>}>
-              <BoardCanvas
-                game={game}
-                affordable={NONE}
-                selection={NO_SELECTION}
-                onPick={noop}
-                animate={animate && !reduced}
-                events={frame.events}
-                label="Preview of a Casper table: two players take gems, buy and reserve cards"
-                unavailable={<div className="grid h-full place-items-center p-4 text-center text-xs text-muted">The 3D preview needs WebGL. Create an account to play!</div>}
-              />
-            </Suspense>
+            {show3d ? (
+              <Suspense fallback={<Placeholder>{<Spinner size={16} label="Setting the table" />}</Placeholder>}>
+                <BoardCanvas
+                  game={game}
+                  affordable={NONE}
+                  selection={NO_SELECTION}
+                  onPick={noop}
+                  animate={animate && !reduced}
+                  events={frame.events}
+                  label="Preview of a Casper table: two players take gems, buy and reserve cards"
+                  unavailable={
+                    <Placeholder>
+                      <Text size="xs" tone="muted">
+                        The 3D preview needs WebGL. Create an account to play!
+                      </Text>
+                    </Placeholder>
+                  }
+                />
+              </Suspense>
+            ) : lite && idle ? (
+              <Placeholder>
+                <Stack gap={2} align="center">
+                  <Text size="xs" tone="muted">
+                    3D preview skipped to save data.
+                  </Text>
+                  <Button size="sm" variant="secondary" onClick={() => setForced(true)} data-testid="preview-load">
+                    Load 3D preview
+                  </Button>
+                </Stack>
+              </Placeholder>
+            ) : (
+              <Placeholder>
+                <Spinner size={16} label="Setting the table" />
+              </Placeholder>
+            )}
           </div>
 
           <Text size="sm" tone="default" className="min-h-10" data-testid="preview-caption" aria-live={playing ? 'off' : 'polite'}>
             {frame.caption}
           </Text>
 
-          <Inline gap={2} align="stretch" className="flex-nowrap">
+          <Grid cols={2} gap={2}>
             {frame.view.players.map((p, seat) => (
-              <PlayerCard key={seat} active={frame.view.current === seat && index > 0} className="min-w-0">
+              <PlayerCard key={seat} compact active={frame.actor === seat}>
                 <Stack gap={1}>
                   <Inline gap={1} justify="between">
                     <Text size="xs" weight="bold" truncate>
@@ -133,13 +195,13 @@ export function GamePreview({ className }: { className?: string }) {
                 </Stack>
               </PlayerCard>
             ))}
-          </Inline>
-          <div className={cx('flex items-center gap-2')} aria-label="Gem bank">
+          </Grid>
+          <Inline gap={2} role="group" aria-label="Gem bank">
             <Text size="2xs" tone="faint">
               Bank
             </Text>
             <GemCounts tokens={frame.view.bank} size={16} />
-          </div>
+          </Inline>
         </Stack>
       </Card>
     </section>

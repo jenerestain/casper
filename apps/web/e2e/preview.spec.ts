@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from '@playwright/test';
-import { SHOTS } from './helpers';
+import { shot } from './helpers';
 import { closeSeats, startGame, trackErrors } from './game-setup';
 
 const { defaultBrowserType: _d, ...iphone } = devices['iPhone 13'];
@@ -20,6 +20,7 @@ async function landing(page: Page) {
   const net = watch(page);
   await page.goto('/');
   await expect(page.getByTestId('game-preview')).toBeVisible();
+  await page.getByTestId('game-preview').scrollIntoViewIfNeeded(); // the 3D board only loads once the preview is near the viewport
   await expect(page.getByTestId('board-canvas')).toBeVisible();
   return { errors, net };
 }
@@ -44,14 +45,13 @@ for (const [name, opts] of [
     const png = await page.getByTestId('board-canvas').screenshot();
     expect(png.length).toBeGreaterThan(6000); // a blank clear colour compresses to well under 1 KB
     // no horizontal overflow on phones
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     // wait for a frame with cards bought and reserved, then take the documentation screenshot
-    if (name !== 'landscape') {
-      await expect.poll(() => frame(page), { timeout: 30_000 }).toBeGreaterThanOrEqual(6);
-      await page.getByTestId('preview-toggle').click();
-      await page.waitForTimeout(1200);
-      await page.screenshot({ path: `${SHOTS}/landing-preview-${name}.png`, fullPage: name === 'mobile' });
-    }
+    await expect.poll(() => frame(page), { timeout: 30_000 }).toBeGreaterThanOrEqual(6);
+    await page.getByTestId('preview-toggle').click();
+    if (name === 'mobile') await page.getByTestId('game-preview').scrollIntoViewIfNeeded();
+    else await page.evaluate(() => window.scrollTo(0, 0));
+    await shot(page, `landing-preview-${name}`); // animations disabled: nothing mid-fade
     expect(errors).toEqual([]);
     expect(net.requests.filter((p) => p.startsWith('/api/'))).toEqual([]);
     expect(net.sockets).toEqual([]);
@@ -60,6 +60,65 @@ for (const [name, opts] of [
     await ctx.close();
   });
 }
+
+// Sideways scroll: real small viewports *without* the mobile emulation (which hides the overflow).
+for (const [w, h] of [[375, 667], [320, 568], [667, 375]] as const) {
+  test(`landing has no horizontal scroll at ${w}x${h}`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h } });
+    const page = await ctx.newPage();
+    await landing(page);
+    for (const y of [0, 400, 100000]) {
+      await page.evaluate((to) => window.scrollTo(0, to), y);
+      const m = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+      console.log(`scrollWidth ${w}x${h} @${y}: ${m.scrollWidth} <= ${m.clientWidth}`);
+      expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
+    }
+    await expect(page.getByTestId('preview-toggle')).toBeVisible();
+    await ctx.close();
+  });
+}
+
+test('the 3D board only loads once the preview nears the viewport', async ({ browser }) => {
+  // short viewport: the preview starts more than 200px below the fold
+  const ctx = await browser.newContext({ ...iphone, viewport: { width: 390, height: 360 } });
+  const page = await ctx.newPage();
+  await page.goto('/');
+  await expect(page.getByTestId('game-preview')).toBeAttached();
+  await page.waitForTimeout(2500);
+  expect(await page.getByTestId('board-canvas').count()).toBe(0);
+  await page.getByTestId('game-preview').scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('board-canvas')).toBeVisible();
+  await ctx.close();
+});
+
+test('the preview board survives a WebGL context loss and restore', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  const { errors } = await landing(page);
+  // the extension object must be fetched while the context is alive
+  const lose = (what: 'loseContext' | 'restoreContext') =>
+    page.evaluate((w) => {
+      const win = window as unknown as { __lose?: WEBGL_lose_context };
+      if (!win.__lose) {
+        const c = document.querySelector<HTMLCanvasElement>('[data-testid="board-canvas"]')!;
+        const gl = (c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext;
+        win.__lose = gl.getExtension('WEBGL_lose_context')!;
+      }
+      win.__lose[w]();
+    }, what);
+  await page.getByTestId('board-canvas').evaluate((c) => c.setAttribute('data-first', '1'));
+  await lose('loseContext');
+  await page.waitForTimeout(300);
+  await lose('restoreContext');
+  // a fresh canvas replaces the dead one, it paints, and the failure card never shows
+  await expect(page.locator('[data-testid="board-canvas"][data-first]')).toHaveCount(0);
+  await expect(page.getByTestId('board-canvas')).toBeVisible();
+  await expect.poll(async () => (await page.getByTestId('board-canvas').screenshot()).length, { timeout: 10_000 }).toBeGreaterThan(6000);
+  await expect(page.getByText('needs WebGL')).toHaveCount(0);
+  await page.getByTestId('preview-next').click(); // still drives the scene
+  expect(errors.filter((e) => !/WebGL|context/i.test(e))).toEqual([]);
+  await ctx.close();
+});
 
 test('landing preview respects prefers-reduced-motion (no autoplay, manual stepping works)', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -92,7 +151,7 @@ for (const [name, opts] of [
       await page.keyboard.press('Tab');
       expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
     }
-    await page.screenshot({ path: `${SHOTS}/how-to-play-${name}.png` }); // top of the sheet
+    await shot(page, `how-to-play-${name}`); // top of the sheet; animations disabled so the panel is fully opaque
     // the content scrolls and the last section is reachable
     const last = dialog.getByRole('heading', { name: 'Turn limits and leaving' });
     await last.scrollIntoViewIfNeeded();

@@ -33,15 +33,16 @@ export function BonusCounts({ bonuses }: { bonuses: Record<Color, number> }) {
   );
 }
 
-export function CostPips({ cost, discount }: { cost: readonly number[]; discount?: readonly number[] }) {
+/** `remaining` = what is still to pay per colour after discounts (defaults to the printed cost). */
+export function CostPips({ cost, remaining }: { cost: readonly number[]; remaining?: readonly number[] }) {
   return (
     <Inline gap={1} wrap>
       {COLORS.map((c, i) => {
         const raw = cost[i] ?? 0;
         if (raw === 0) return null;
-        const left = discount ? (discount[i] ?? raw) : raw;
+        const left = remaining ? (remaining[i] ?? raw) : raw;
         return (
-          <span key={c} className={cx('inline-flex items-center gap-0.5 rounded-sm border-2 border-bg px-1 text-2xs font-bold', c === 'white' ? 'text-on-primary' : 'text-text', left === 0 && 'opacity-50')} style={{ background: `var(--color-gem-${c})` }} title={discount && left !== raw ? `${gemLabel(c)}: ${left} of ${raw} still to pay (discounts cover ${raw - left})` : `${gemLabel(c)}: ${raw}`}>
+          <span key={c} className={cx('inline-flex items-center gap-0.5 rounded-sm border-2 border-bg px-1 text-2xs font-bold', c === 'white' ? 'text-on-primary' : 'text-text', left === 0 && 'opacity-50')} style={{ background: `var(--color-gem-${c})` }} title={remaining && left !== raw ? `${gemLabel(c)}: ${left} of ${raw} still to pay (discounts cover ${raw - left})` : `${gemLabel(c)}: ${raw}`}>
             {left}
           </span>
         );
@@ -66,7 +67,7 @@ export function MiniCard({ card, hidden, tier, selected, onClick, discount, labe
             <span className="font-pixel text-sm text-text text-outlined">{card.points || ''}</span>
             <GemIcon gem={card.bonus} size={size === 'sm' ? 16 : 20} />
           </Inline>
-          <CostPips cost={card.cost} discount={discount} />
+          <CostPips cost={card.cost} remaining={discount} />
         </>
       )}
     </Stack>

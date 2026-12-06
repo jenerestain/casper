@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HowToPlayButton, HowToPlayContent, HAND_LIMIT, RESERVE_LIMIT, TARGET_SCORE } from './HowToPlay';
+import { HowToPlayButton, HowToPlayContent, TARGET_SCORE, formatSpan } from './HowToPlay';
+import { HAND_LIMIT, RESERVE_LIMIT } from '../../game/hints';
 import { GamePreview } from '../preview/GamePreview';
 import { buildDemoFrames } from '../../game/demo';
 
@@ -43,12 +46,30 @@ describe('How to play', () => {
     render(<HowToPlayContent />);
     for (const t of ['The goal', 'Your turn: one action', 'Taking gems', 'Buying cards', 'Reserving with gold', 'Nobles (patrons)', 'End of the game', 'Turn limits and leaving'])
       expect(screen.getByRole('heading', { name: t })).toBeInTheDocument();
-    expect([TARGET_SCORE, HAND_LIMIT, RESERVE_LIMIT]).toEqual([15, 10, 3]);
+    // the numbers come from docs/rules.md, not from this file
+    const rules = readFileSync(resolve(process.cwd(), '../../docs/rules.md'), 'utf8');
+    expect(Number(/reaches (\d+) prestige/.exec(rules)![1])).toBe(TARGET_SCORE);
+    expect(Number(/more than (\d+) tokens/.exec(rules)![1])).toBe(HAND_LIMIT);
+    expect(Number(/\(max \*\*(\d+)\*\*\)/.exec(rules)![1])).toBe(RESERVE_LIMIT);
     const text = screen.getByTestId('how-to-play-content').textContent!;
     expect(text).toMatch(/15 prestige points/);
     expect(text).toMatch(/at least 4 gems/);
     expect(text).toMatch(/10 gems/);
     expect(text).toMatch(/3 points/);
+    expect(text).toMatch(/Gold can't be taken directly/);
+    expect(text).toMatch(/one or two/);
+    expect(text).toMatch(/at least as many/);
+    expect(text).not.toMatch(/some tables|struck-through/i);
+  });
+
+  it('states the away/forfeit times from the server, or stays vague without them', () => {
+    const { rerender } = render(<HowToPlayContent limits={{ reconnectGraceMs: 180_000, abandonAfterMs: 900_000 }} />);
+    expect(screen.getByTestId('how-to-play-content').textContent).toMatch(/about 3 minutes.*about 15 minutes/);
+    rerender(<HowToPlayContent limits={{ reconnectGraceMs: 60_000, abandonAfterMs: 120_000 }} />);
+    expect(screen.getByTestId('how-to-play-content').textContent).toMatch(/about 60 seconds.*about 2 minutes/);
+    rerender(<HowToPlayContent />);
+    expect(screen.getByTestId('how-to-play-content').textContent).not.toMatch(/\d+ (minutes?|seconds?)/);
+    expect(formatSpan(90_000)).toBe('2 minutes');
   });
 });
 

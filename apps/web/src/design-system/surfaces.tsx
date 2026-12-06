@@ -77,6 +77,11 @@ export function HelpSection({ id, title, children }: { id: string; title: string
   );
 }
 
+/** An unbulleted list (`<ul>`) with design-system spacing. */
+export function PlainList({ gap = 1, className, ...rest }: { gap?: 0 | 1 | 2 | 3 | 4 } & ComponentPropsWithoutRef<'ul'>) {
+  return <Stack as="ul" gap={gap} className={cx('m-0 list-none p-0', className)} {...rest} />;
+}
+
 /** A small framed illustration with a caption — "what this looks like" inside explanatory text. */
 export function ExampleBox({ caption, children, className, ...rest }: { caption?: ReactNode } & ComponentPropsWithoutRef<'figure'>) {
   return (

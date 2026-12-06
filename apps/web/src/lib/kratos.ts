@@ -158,6 +158,19 @@ export async function whoami(): Promise<{ identity?: { traits?: { username?: str
   }
 }
 
+/** Session probe for the landing page: only a 401 means "not logged in"; anything else is `unknown`. */
+export async function sessionState(): Promise<{ state: 'user'; username: string } | { state: 'guest' } | { state: 'unknown' }> {
+  try {
+    const res = await fetch(`${base()}/sessions/whoami`, { credentials: 'same-origin', headers: HEADERS });
+    if (res.status === 401) return { state: 'guest' };
+    if (!res.ok) return { state: 'unknown' };
+    const w = (await res.json()) as { identity?: { traits?: { username?: string } } };
+    return { state: 'user', username: w.identity?.traits?.username ?? 'player' };
+  } catch {
+    return { state: 'unknown' };
+  }
+}
+
 export async function logout(): Promise<void> {
   const res = await fetch(`${base()}/self-service/logout/browser`, { credentials: 'same-origin', headers: HEADERS });
   const body = (await json(res)) as { logout_url?: string } | null;
