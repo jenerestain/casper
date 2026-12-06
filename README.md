@@ -2,7 +2,7 @@
   <img src="docs/assets/casper-banner.svg" alt="Casper" width="840">
 </h1>
 
-<p align="center"><strong>Collect gems. Build your engine. Court the patrons.</strong></p>
+<p align="center"><strong>Collect shiny gems. Build your hoard. Charm the nobles.</strong></p>
 
 **Casper** is an online gem-trading board game for **2–4 players**. Every turn is a small gamble: take the gems you need, snap up a card before a rival does, or line up a bigger play for next turn.
 

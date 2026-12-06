@@ -113,7 +113,7 @@ describe('GamePreview', () => {
     expect(screen.getByTestId('game-preview')).toHaveAttribute('data-frame', '0');
     fireEvent.click(screen.getByTestId('preview-next'));
     expect(screen.getByTestId('game-preview')).toHaveAttribute('data-frame', '1');
-    expect(screen.getByTestId('preview-caption')).toHaveTextContent('You take three different gems');
+    expect(screen.getByTestId('preview-caption')).toHaveTextContent('You grab three different gems');
     vi.unstubAllGlobals();
   });
 
