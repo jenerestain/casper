@@ -5,6 +5,7 @@ import { Connection } from '../../lib/connection';
 import { describeError } from '../../lib/errors';
 import { viewForError, type ErrorView as ErrorViewModel } from '../../lib/errorMap';
 import { useClientState } from '../../lib/hooks';
+import { errorSpec } from '../../lib/errorCatalog';
 import { loginUrl } from '../../lib/kratos';
 import { recallRoom, rememberRoom } from '../../lib/storage';
 import { ErrorView } from '../errors/ErrorScreen';
@@ -70,9 +71,17 @@ function RoomInner() {
     return () => conn.stop();
   }, [conn]);
 
+  // the host kicked us: show the notice (no auto-redirect) and stop talking to the room
+  const kicked = state.ended === 'kicked';
+  useEffect(() => {
+    if (!kicked) return;
+    rememberRoom(null);
+    conn.stop();
+  }, [kicked, conn]);
+
   // the server removed us / closed the room
   useEffect(() => {
-    if (state.ended) {
+    if (state.ended && state.ended !== 'kicked') {
       toast.show(state.ended === 'closed' ? 'The room was closed.' : 'You are no longer in this room.', 'warning');
       const t = setTimeout(leaveToLobby, 1200);
       return () => clearTimeout(t);
@@ -112,6 +121,14 @@ function RoomInner() {
     }
     leaveToLobby();
   };
+  const onKick = async (userId: string) => {
+    if (!room) return;
+    try {
+      conn.store.dispatch({ kind: 'local/room', room: await api.kickMember(room.id, userId) });
+    } catch (e) {
+      toast.error(describeError(e));
+    }
+  };
   const onResign = async () => {
     if (!room) return;
     try {
@@ -127,7 +144,15 @@ function RoomInner() {
   }, [boot]);
 
   let body;
-  if (boot === 'error')
+  if (kicked)
+    body = (
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4" data-testid="kicked-notice">
+        <div className="w-full max-w-md">
+          <ErrorView view={{ ...errorSpec('kicked'), reference: 'kicked_by_host' }} compact />
+        </div>
+      </div>
+    );
+  else if (boot === 'error')
     body = (
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4" data-testid="room-error">
         <div className="w-full max-w-md">
@@ -143,7 +168,7 @@ function RoomInner() {
       </Stack>
     );
   else if (room.status === 'lobby' || !state.game)
-    body = <LobbyRoom state={state} isHost={isHost} canStart={room.members.length >= 2} busy={busy} onStart={onStart} onLeave={onLeave} />;
+    body = <LobbyRoom state={state} isHost={isHost} canStart={room.members.length >= 2} busy={busy} onStart={onStart} onLeave={onLeave} onKick={onKick} />;
   else body = <GameScreen conn={conn} state={state} roomName={room.name} onLeave={leaveToLobby} onResign={onResign} />;
 
   return (

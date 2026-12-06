@@ -115,6 +115,8 @@ export interface RoomDetail {
   name: string;
   host_id: string;
   max_players: number;
+  /** private rooms are not listed; joining needs the link or code */
+  is_private: boolean;
   status: RoomStatus;
   game_id: string | null;
   created_at: string;
@@ -210,6 +212,7 @@ export type ServerMessage =
   | Envelope<{ room: RoomDetail }> & { type: 'room.updated' }
   | Envelope<{ room_id: string }> & { type: 'room.left' }
   | Envelope<{ room_id: string }> & { type: 'room.closed' }
+  | Envelope<{ room_id: string; reason: 'kicked_by_host' }> & { type: 'room.kicked' }
   | Envelope<{ user_id: string; state: LivePresence; grace_ms?: number }> & { type: 'presence' }
   | Envelope<GameState> & { type: 'game.state' }
   | Envelope<{ message: ChatMessage }> & { type: 'chat.message' };

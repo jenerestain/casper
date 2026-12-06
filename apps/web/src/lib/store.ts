@@ -26,7 +26,7 @@ export interface ClientState {
   /** true once a room.snapshot has been applied since the page loaded */
   synced: boolean;
   /** the server told us we are no longer in this room */
-  ended: 'left' | 'closed' | null;
+  ended: 'left' | 'closed' | 'kicked' | null;
   lobby: RoomSummary[] | null;
   /** counts unread chat messages from others while the chat is closed */
   unread: number;
@@ -156,6 +156,8 @@ export function reduce(state: ClientState, action: StoreAction): ClientState {
       return { ...state, ended: 'left' };
     case 'room.closed':
       return { ...state, ended: 'closed' };
+    case 'room.kicked':
+      return { ...state, ended: 'kicked' };
     case 'presence':
       return { ...state, presence: { ...state.presence, [msg.payload.user_id]: msg.payload.state } };
     case 'game.state': {

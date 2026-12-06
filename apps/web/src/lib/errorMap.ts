@@ -21,6 +21,8 @@ export function keyForApiError(e: ApiError, online = typeof navigator === 'undef
     case 'not_a_member':
     case 'forfeited':
       return 'not_a_member';
+    case 'kicked_from_room':
+      return 'kicked';
     case 'room_full':
       return 'room_full';
   }

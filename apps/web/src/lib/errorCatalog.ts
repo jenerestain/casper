@@ -19,6 +19,7 @@ export type ErrorKey =
   | 'game_not_found'
   | 'not_a_member'
   | 'room_full'
+  | 'kicked'
   | 'unknown';
 
 /** An action button: a link (`href`) or, with `retry`, "run the retry handler" (reload by default). */
@@ -61,6 +62,7 @@ export const ERROR_CATALOG: Record<ErrorKey, ErrorSpec> = {
   game_not_found: { key: 'game_not_found', code: '404', title: 'Game not found', message: "That game isn't running any more. It may have finished or been abandoned.", mood: 'lost', tone: 'info', primary: HOME },
   not_a_member: { key: 'not_a_member', code: '403', title: 'Not your table', message: "You're not seated at this table. Ask the host for the room code to join.", mood: 'blocked', tone: 'warning', primary: HOME },
   room_full: { key: 'room_full', code: '409', title: 'Table is full', message: 'Every seat at that table is taken. Ask the host to make room, or start your own.', mood: 'blocked', tone: 'warning', primary: HOME },
+  kicked: { key: 'kicked', code: 'KICKED', title: 'Removed from the table', message: 'The host removed you from this table, so you cannot rejoin it. You can still join another one or start your own.', mood: 'blocked', tone: 'warning', primary: { label: 'Back to lobby', href: '/lobby' } },
   unknown: { key: 'unknown', code: 'OOPS', title: 'Something went wrong', message: 'An unexpected error stopped this screen. Reloading usually fixes it.', mood: 'sad', tone: 'danger', primary: RETRY, secondary: HOME },
 };
 

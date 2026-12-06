@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
-import { Avatar, Badge, Button, Card, Container, EmptyState, Field, Heading, IconButton, Inline, Input, Panel, Select, Spinner, Stack, Text, ToastProvider, useToast } from '../../design-system';
+import { Avatar, Badge, Button, Card, Checkbox, Container, EmptyState, Field, Heading, IconButton, Inline, Input, Panel, Select, Spinner, Stack, Text, ToastProvider, useToast } from '../../design-system';
 import { api, ApiError } from '../../lib/api';
 import { avatarSrc } from '../../lib/avatar';
 import { Connection } from '../../lib/connection';
@@ -31,6 +31,7 @@ function LobbyInner() {
   const [bootError, setBootError] = useState<ErrorViewModel | null>(null);
   const [name, setName] = useState('');
   const [max, setMax] = useState('4');
+  const [isPrivate, setIsPrivate] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const started = useRef(false);
@@ -84,7 +85,7 @@ function LobbyInner() {
   const create = (e: SyntheticEvent) => {
     e.preventDefault();
     void run('create', async () => {
-      const room = await api.createRoom(name.trim() || `${state.me?.display_name ?? 'My'}'s table`, Number(max));
+      const room = await api.createRoom(name.trim() || `${state.me?.display_name ?? 'My'}'s table`, Number(max), isPrivate);
       openRoom(room.id);
     });
   };
@@ -143,6 +144,7 @@ function LobbyInner() {
                           </Select>
                         )}
                       </Field>
+                      <Checkbox label="Private table" hint="Hidden from the open tables list. Share the invite link or code." checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} data-testid="room-private" />
                       <Button type="submit" size="lg" block loading={busy === 'create'} data-testid="create-room">Create room</Button>
                     </Stack>
                   </form>
@@ -150,7 +152,7 @@ function LobbyInner() {
                 <Panel title="Join with a code">
                   <form onSubmit={joinCode}>
                     <Stack gap={3}>
-                      <Field label="6-letter code">{({ id }) => <Input id={id} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={6} autoCapitalize="characters" autoComplete="off" placeholder="ABC123" className="font-pixel tracking-widest" data-testid="join-code" />}</Field>
+                      <Field label="Room code">{({ id }) => <Input id={id} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={10} autoCapitalize="characters" autoComplete="off" placeholder="ABC123" className="font-pixel tracking-widest" data-testid="join-code" />}</Field>
                       <Button type="submit" variant="secondary" size="lg" block disabled={code.trim().length < 6} loading={busy === 'code'} data-testid="join-by-code">Join</Button>
                     </Stack>
                   </form>

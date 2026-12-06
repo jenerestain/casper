@@ -320,6 +320,11 @@ export class CasperSocket {
     const hadWelcome = this.welcomed;
     this.detach(false);
     if (!this.started) return;
+    // 4003: the host removed us from the room. Reconnecting would only hit not_a_member.
+    if (code === 4003) {
+      this.clearRetry();
+      return;
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.setStatus({ phase: 'offline', retryAt: null });
       return;

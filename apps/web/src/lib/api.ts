@@ -89,11 +89,12 @@ export class ApiClient {
   chooseAvatarPreset = (preset: number) => this.request<{ profile: Profile }>('POST', '/me/avatar/preset', { preset }).then(this.profileOf);
   removeAvatar = () => this.request<{ profile: Profile }>('DELETE', '/me/avatar').then(this.profileOf);
   listRooms = (status: RoomStatus = 'lobby') => this.request<{ rooms: RoomSummary[] }>('GET', `/rooms?status=${status}`).then((r) => r.rooms);
-  createRoom = (name: string, max_players: number) => this.request<{ room: RoomDetail }>('POST', '/rooms', { name, max_players }).then((r) => r.room);
+  createRoom = (name: string, max_players: number, isPrivate = false) => this.request<{ room: RoomDetail }>('POST', '/rooms', { name, max_players, private: isPrivate }).then((r) => r.room);
   joinByCode = (code: string) => this.request<{ room: RoomDetail }>('POST', '/rooms/join', { code }).then((r) => r.room);
   getRoom = (id: string) => this.request<{ room: RoomDetail }>('GET', `/rooms/${id}`).then((r) => r.room);
   joinRoom = (id: string) => this.request<{ room: RoomDetail }>('POST', `/rooms/${id}/join`).then((r) => r.room);
   leaveRoom = (id: string) => this.request<{ ok: true }>('POST', `/rooms/${id}/leave`);
+  kickMember = (id: string, userId: string) => this.request<{ room: RoomDetail }>('DELETE', `/rooms/${id}/members/${userId}`).then((r) => r.room);
   startRoom = (id: string) => this.request<{ room: RoomDetail }>('POST', `/rooms/${id}/start`).then((r) => r.room);
   resign = (id: string) => this.request<{ ok: true }>('POST', `/rooms/${id}/resign`);
   getGame = (id: string) => this.request<{ game: GameState | null }>('GET', `/rooms/${id}/game`).then((r) => r.game);

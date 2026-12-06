@@ -3,7 +3,7 @@ import { initialState, lastChatId, mergeChat, reduce, Store, type ClientState } 
 import type { ChatMessage, GameState, RoomDetail, RoomSummary, ServerMessage } from './protocol';
 
 const room = (over: Partial<RoomDetail> = {}): RoomDetail => ({
-  id: 'r1', code: 'ABC123', name: 'Room', host_id: 'u1', max_players: 4, status: 'lobby', game_id: null,
+  id: 'r1', code: 'ABC123', name: 'Room', host_id: 'u1', max_players: 4, is_private: false, status: 'lobby', game_id: null,
   created_at: '', updated_at: '', members: [], ...over,
 });
 const chat = (id: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -71,6 +71,7 @@ describe('reducer', () => {
     expect(s.room!.name).toBe('New');
     expect(reduce(s, msg('room.left', { room_id: 'r1' })).ended).toBe('left');
     expect(reduce(s, msg('room.closed', { room_id: 'r1' })).ended).toBe('closed');
+    expect(reduce(s, msg('room.kicked', { room_id: 'r1', reason: 'kicked_by_host' })).ended).toBe('kicked');
   });
 
   it('maintains the lobby list (snapshot, upsert, remove)', () => {

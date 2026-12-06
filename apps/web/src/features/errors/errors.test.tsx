@@ -120,6 +120,7 @@ describe('keyForApiError / viewForError', () => {
     expect(keyForApiError(e(404, 'game_not_found'))).toBe('game_not_found');
     expect(keyForApiError(e(403, 'not_a_member'))).toBe('not_a_member');
     expect(keyForApiError(e(403, 'something'))).toBe('403');
+    expect(keyForApiError(e(403, 'kicked_from_room'))).toBe('kicked');
     expect(keyForApiError(e(401, 'not_authenticated'))).toBe('401');
     expect(keyForApiError(e(409, 'room_full'))).toBe('room_full');
     expect(keyForApiError(e(429, 'rate_limited'))).toBe('429');
