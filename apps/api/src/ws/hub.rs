@@ -31,6 +31,8 @@ pub mod close {
     pub const TRY_AGAIN: u16 = 1013;
     /// Server restarted state / missed events: reconnect and `room.resume`.
     pub const RESYNC: u16 = 1012;
+    /// Application code: the host removed this user from the room (reason `kicked_by_host`).
+    pub const KICKED: u16 = 4003;
 }
 
 #[derive(Default)]
@@ -269,6 +271,35 @@ impl Hub {
         }
     }
 
+    /// The host kicked `user`: tell their sockets why, detach them and close with [`close::KICKED`].
+    /// Returns how many sockets were closed.
+    pub fn kick_user(&self, room: Uuid, user: Uuid) -> usize {
+        let mut g = self.lock();
+        let ids: Vec<ConnId> = g
+            .rooms
+            .get(&room)
+            .map(|r| {
+                r.conns
+                    .iter()
+                    .copied()
+                    .filter(|c| g.conns.get(c).is_some_and(|c| c.user == user))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in &ids {
+            g.detach(*id);
+            if let Some(c) = g.conns.get(id) {
+                c.tx.send(ServerMsg::new(
+                    "room.kicked",
+                    0,
+                    json!({ "room_id": room, "reason": "kicked_by_host" }),
+                ));
+                c.tx.kill(close::KICKED);
+            }
+        }
+        ids.len()
+    }
+
     /// Room deleted: notify and detach everyone, forget the counter.
     pub fn drop_room(&self, room: Uuid) {
         let mut g = self.lock();
@@ -367,6 +398,28 @@ mod tests {
         assert_eq!(hub.close_all(close::RESYNC), 2);
         assert_eq!(p1.killed().await, close::RESYNC);
         assert_eq!(p2.killed().await, close::RESYNC);
+    }
+
+    #[tokio::test]
+    async fn kicked_user_is_told_detached_and_closed() {
+        let hub = Hub::default();
+        let (room, host, guest) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (txh, mut rxh) = Outbox::channel(16);
+        let (txg, mut rxg) = Outbox::channel(16);
+        let probe = txg.clone();
+        let h = hub.register(host, txh);
+        let g = hub.register(guest, txg);
+        hub.attach_room(h, room);
+        hub.attach_room(g, room);
+        assert_eq!(hub.kick_user(room, guest), 1);
+        let m = rxg.try_recv().unwrap();
+        assert_eq!(m.kind, "room.kicked");
+        assert_eq!(m.payload["reason"], "kicked_by_host");
+        assert_eq!(probe.killed().await, close::KICKED);
+        assert!(!hub.user_online(room, guest));
+        assert!(hub.user_online(room, host));
+        // the host's socket is untouched
+        assert!(rxh.try_recv().is_err());
     }
 
     #[test]

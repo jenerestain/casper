@@ -3,7 +3,8 @@ use uuid::Uuid;
 
 use crate::models::{Member, Room, RoomSummary};
 
-const ROOM: &str = "id, code, name, host_id, max_players, status, game_id, created_at, updated_at";
+const ROOM: &str =
+    "id, code, name, host_id, max_players, is_private, status, game_id, created_at, updated_at";
 
 pub async fn insert(
     conn: &mut PgConnection,
@@ -11,14 +12,16 @@ pub async fn insert(
     name: &str,
     max: i16,
     code: &str,
+    is_private: bool,
 ) -> sqlx::Result<Room> {
     sqlx::query_as(&format!(
-        "INSERT INTO rooms (host_id, name, max_players, code) VALUES ($1,$2,$3,$4) RETURNING {ROOM}"
+        "INSERT INTO rooms (host_id, name, max_players, code, is_private) VALUES ($1,$2,$3,$4,$5) RETURNING {ROOM}"
     ))
     .bind(host)
     .bind(name)
     .bind(max)
     .bind(code)
+    .bind(is_private)
     .fetch_one(conn)
     .await
 }
@@ -97,10 +100,10 @@ pub async fn summary(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<Option<R
 const SUMMARY_SQL_LIST: &str = "SELECT r.id, r.name, r.host_id, p.username AS host_name, r.max_players,
         (SELECT count(*) FROM room_members m WHERE m.room_id = r.id) AS player_count, r.status, r.created_at
      FROM rooms r JOIN profiles p ON p.id = r.host_id
-     WHERE r.status = $1 ORDER BY r.created_at DESC LIMIT 100";
+     WHERE r.status = $1 AND NOT r.is_private ORDER BY r.created_at DESC LIMIT 100";
 const SUMMARY_SQL_ONE: &str = "SELECT r.id, r.name, r.host_id, p.username AS host_name, r.max_players,
         (SELECT count(*) FROM room_members m WHERE m.room_id = r.id) AS player_count, r.status, r.created_at
-     FROM rooms r JOIN profiles p ON p.id = r.host_id WHERE r.id = $1";
+     FROM rooms r JOIN profiles p ON p.id = r.host_id WHERE r.id = $1 AND NOT r.is_private";
 
 pub async fn add_member(conn: &mut PgConnection, room: Uuid, user: Uuid) -> sqlx::Result<()> {
     sqlx::query("INSERT INTO room_members (room_id, user_id) VALUES ($1,$2)")
@@ -133,6 +136,26 @@ pub async fn members(conn: &mut PgConnection, room: Uuid) -> sqlx::Result<Vec<Me
 
 pub async fn is_member(conn: &mut PgConnection, room: Uuid, user: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2)")
+        .bind(room)
+        .bind(user)
+        .fetch_one(conn)
+        .await
+}
+
+pub async fn ban(conn: &mut PgConnection, room: Uuid, user: Uuid, by: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO room_bans (room_id, user_id, banned_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+    )
+    .bind(room)
+    .bind(user)
+    .bind(by)
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+pub async fn is_banned(conn: &mut PgConnection, room: Uuid, user: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM room_bans WHERE room_id=$1 AND user_id=$2)")
         .bind(room)
         .bind(user)
         .fetch_one(conn)

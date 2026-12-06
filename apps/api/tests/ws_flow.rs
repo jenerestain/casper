@@ -1128,3 +1128,215 @@ async fn ws_ticket_expires_and_origin_is_still_checked() {
     .await
     .expect("allowed origin");
 }
+
+async fn kick(h: &Harness, room: Uuid, who: &str, target: &str) -> (u16, Value) {
+    h.rest(
+        who,
+        "DELETE".parse().unwrap(),
+        &format!("/rooms/{room}/members/{target}"),
+        None,
+    )
+    .await
+}
+
+fn post() -> reqwest::Method {
+    "POST".parse().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn private_rooms_are_unlisted_and_use_long_codes() {
+    let h = Harness::new().await;
+    let (st, r) = h
+        .rest(
+            "alice",
+            post(),
+            "/rooms",
+            Some(json!({"name":"Secret","max_players":2,"private":true})),
+        )
+        .await;
+    assert_eq!(st, 201, "{r}");
+    assert_eq!(r["room"]["is_private"], true);
+    let code = r["room"]["code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 10);
+    let id = r["room"]["id"].as_str().unwrap().to_string();
+    // not in the REST list, not in the lobby snapshot
+    let (_, l) = h
+        .rest("carol", "GET".parse().unwrap(), "/rooms", None)
+        .await;
+    assert_eq!(l["rooms"].as_array().unwrap().len(), 0, "{l}");
+    let mut c = h.ws("carol").await;
+    c.send("lobby.subscribe", json!({})).await;
+    let snap = c.expect("lobby.snapshot").await;
+    assert_eq!(snap["payload"]["rooms"].as_array().unwrap().len(), 0);
+    // a public room still shows up (and live upserts reach the lobby), private ones never do
+    let (_, p) = h
+        .rest(
+            "dave",
+            post(),
+            "/rooms",
+            Some(json!({"name":"Open","max_players":2})),
+        )
+        .await;
+    assert_eq!(p["room"]["is_private"], false);
+    assert_eq!(p["room"]["code"].as_str().unwrap().len(), 6);
+    c.expect("lobby.room_upsert").await;
+    let (_, l) = h
+        .rest("carol", "GET".parse().unwrap(), "/rooms", None)
+        .await;
+    assert_eq!(l["rooms"].as_array().unwrap().len(), 1);
+    assert_eq!(l["rooms"][0]["name"], "Open");
+    // the invite (code or link) still joins
+    let (st, j) = h
+        .rest("bob", post(), "/rooms/join", Some(json!({"code": code})))
+        .await;
+    assert_eq!((st, j["room"]["id"].as_str()), (200, Some(id.as_str())));
+    // a wrong guess finds nothing
+    let (st, _) = h
+        .rest(
+            "carol",
+            post(),
+            "/rooms/join",
+            Some(json!({"code": "ZZZZZZZZZZ"})),
+        )
+        .await;
+    assert_eq!(st, 404);
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn host_kicks_a_player_who_is_closed_banned_and_seat_freed() {
+    let h = Harness::new().await;
+    let room = h.lobby().await; // alice hosts, bob joined (2 players)
+    let mut a = h.ws("alice").await;
+    let mut b = h.ws("bob").await;
+    a.resume(room, None, None).await;
+    b.resume(room, None, None).await;
+    let bob_id = h
+        .state
+        .rooms
+        .detail(room)
+        .await
+        .unwrap()
+        .unwrap()
+        .members
+        .iter()
+        .find(|m| m.username == "bob")
+        .unwrap()
+        .user_id
+        .to_string();
+    let alice_id = h
+        .state
+        .rooms
+        .detail(room)
+        .await
+        .unwrap()
+        .unwrap()
+        .room
+        .host_id
+        .to_string();
+
+    // authorization: a non-host cannot kick, the host cannot kick themself
+    let (st, e) = kick(&h, room, "bob", &alice_id).await;
+    assert_eq!((st, e["error"]["code"].as_str()), (403, Some("not_host")));
+    let (st, e) = kick(&h, room, "alice", &alice_id).await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (400, Some("cannot_kick_self"))
+    );
+    // a stranger is not even a member
+    let (st, e) = kick(&h, room, "carol", &bob_id).await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (403, Some("not_a_member"))
+    );
+
+    // the kick
+    let (st, r) = kick(&h, room, "alice", &bob_id).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["room"]["members"].as_array().unwrap().len(), 1);
+    let kicked = b.expect("room.kicked").await;
+    assert_eq!(kicked["payload"]["reason"], "kicked_by_host");
+    assert_eq!(b.expect_close().await, Some(4003));
+    // everyone else sees the freed seat
+    let upd = a
+        .expect_where("room.updated", |p| {
+            p["room"]["members"]
+                .as_array()
+                .is_some_and(|m| m.len() == 1)
+        })
+        .await;
+    assert_eq!(upd["payload"]["room"]["members"][0]["username"], "alice");
+
+    // bob cannot come back by id, code, or socket
+    let (st, e) = h
+        .rest("bob", post(), &format!("/rooms/{room}/join"), None)
+        .await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (403, Some("kicked_from_room"))
+    );
+    let code = h.state.rooms.detail(room).await.unwrap().unwrap().room.code;
+    let (st, e) = h
+        .rest("bob", post(), "/rooms/join", Some(json!({"code": code})))
+        .await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (403, Some("kicked_from_room"))
+    );
+    let mut b2 = h.ws("bob").await;
+    b2.send("room.resume", json!({"room_id": room})).await;
+    let err = b2.expect("error").await;
+    assert_eq!(err["payload"]["code"], "not_a_member");
+    // another player can take the seat; bob is free to join other rooms
+    let (st, _) = h
+        .rest("carol", post(), &format!("/rooms/{room}/join"), None)
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = h
+        .rest(
+            "bob",
+            post(),
+            "/rooms",
+            Some(json!({"name":"Mine","max_players":2})),
+        )
+        .await;
+    assert_eq!(st, 201);
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn kicking_is_refused_once_the_game_runs_and_host_leave_passes_the_role() {
+    let h = Harness::new().await;
+    let room = h.lobby().await;
+    let bob = h.state.rooms.detail(room).await.unwrap().unwrap().members[1]
+        .user_id
+        .to_string();
+    let (st, _) = h
+        .rest("alice", post(), &format!("/rooms/{room}/start"), None)
+        .await;
+    assert_eq!(st, 200);
+    let (st, e) = h
+        .rest(
+            "alice",
+            "DELETE".parse().unwrap(),
+            &format!("/rooms/{room}/members/{bob}"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (409, Some("game_in_progress"))
+    );
+
+    // host leaves a waiting room: the next player becomes host
+    let h2 = Harness::new().await;
+    let room = h2.lobby().await;
+    let (st, _) = h2
+        .rest("alice", post(), &format!("/rooms/{room}/leave"), None)
+        .await;
+    assert_eq!(st, 200);
+    let d = h2.state.rooms.detail(room).await.unwrap().unwrap();
+    assert_eq!(d.members.len(), 1);
+    assert_eq!(d.room.host_id, d.members[0].user_id);
+}

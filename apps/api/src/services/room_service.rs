@@ -11,9 +11,11 @@ use crate::{
 
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-pub fn generate_code() -> String {
+/// Public tables get a short, typeable code; private ones a 10-character code (~50 bits) so
+/// that the code cannot be found by guessing. The room id is a random UUID (v4) either way.
+pub fn generate_code(private: bool) -> String {
     let b = *Uuid::new_v4().as_bytes();
-    (0..6)
+    (0..if private { 10 } else { 6 })
         .map(|i| CODE_ALPHABET[b[i] as usize % CODE_ALPHABET.len()] as char)
         .collect()
 }
@@ -93,10 +95,18 @@ impl RoomService {
         }
         let mut room: Option<Room> = None;
         for _ in 0..5 {
-            let code = generate_code();
+            let code = generate_code(input.private);
             if rooms::find_by_code(&mut tx, &code).await?.is_none() {
                 room = Some(
-                    rooms::insert(&mut tx, host, &input.name, input.max_players, &code).await?,
+                    rooms::insert(
+                        &mut tx,
+                        host,
+                        &input.name,
+                        input.max_players,
+                        &code,
+                        input.private,
+                    )
+                    .await?,
                 );
                 break;
             }
@@ -133,6 +143,12 @@ impl RoomService {
                 .detail(room_id)
                 .await?
                 .ok_or_else(|| AppError::internal("room vanished"));
+        }
+        if rooms::is_banned(&mut tx, room_id, user).await? {
+            return Err(AppError::forbidden(
+                "kicked_from_room",
+                "The host removed you from this room",
+            ));
         }
         if room.status != "lobby" {
             return Err(AppError::conflict(
@@ -198,6 +214,48 @@ impl RoomService {
         Ok(())
     }
 
+    /// Host removes a player from the waiting room and bans them from it. Only while the room is
+    /// in the lobby: once the game runs, a player leaves through resign/forfeit (see docs/rules.md).
+    pub async fn kick(&self, actor: Uuid, room_id: Uuid, target: Uuid) -> AppResult<()> {
+        validators::kick_target(actor, target)?;
+        let mut tx = self.pool.begin().await?;
+        let room = rooms::find_for_update(&mut tx, room_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("room_not_found", "No such room"))?;
+        if !rooms::is_member(&mut tx, room_id, actor).await? {
+            return Err(AppError::forbidden(
+                "not_a_member",
+                "You are not in this room",
+            ));
+        }
+        if room.host_id != actor {
+            return Err(AppError::forbidden(
+                "not_host",
+                "Only the host can kick players",
+            ));
+        }
+        if room.status != "lobby" {
+            return Err(AppError::conflict(
+                "game_in_progress",
+                "Players can only be kicked before the game starts",
+            ));
+        }
+        if !rooms::remove_member(&mut tx, room_id, target).await? {
+            return Err(AppError::not_found(
+                "not_a_member",
+                "That player is not in this room",
+            ));
+        }
+        rooms::ban(&mut tx, room_id, target, actor).await?;
+        tx.commit().await?;
+        self.bus.publish(AppEvent::MemberKicked {
+            room_id,
+            user_id: target,
+        });
+        self.bus.publish(AppEvent::RoomChanged { room_id });
+        Ok(())
+    }
+
     pub async fn set_presence(&self, room: Uuid, user: Uuid, presence: &str) -> AppResult<bool> {
         let mut c = self.pool.acquire().await?;
         Ok(rooms::set_presence(&mut c, room, user, presence).await?)
@@ -231,9 +289,12 @@ mod tests {
 
     #[test]
     fn codes_are_valid_and_varied() {
-        let a = generate_code();
-        let b = generate_code();
+        let a = generate_code(false);
+        let b = generate_code(false);
         assert_eq!(a.len(), 6);
+        let p = generate_code(true);
+        assert_eq!(p.len(), 10);
+        assert!(validators::room_code(&p).is_ok());
         assert!(validators::room_code(&a).is_ok());
         assert_ne!(a, b);
         assert!(!a.contains(['0', 'O', '1', 'I']));

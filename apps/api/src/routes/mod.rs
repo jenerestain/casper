@@ -5,7 +5,7 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     middleware::from_fn_with_state,
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
@@ -39,6 +39,7 @@ pub fn build(state: AppState) -> Router {
         .route("/rooms/{id}", get(rooms::show))
         .route("/rooms/{id}/join", post(rooms::join))
         .route("/rooms/{id}/leave", post(rooms::leave))
+        .route("/rooms/{id}/members/{user_id}", delete(rooms::kick))
         .route("/rooms/{id}/start", post(rooms::start))
         .route("/rooms/{id}/resign", post(games::resign))
         .route("/rooms/{id}/game", get(games::show))
