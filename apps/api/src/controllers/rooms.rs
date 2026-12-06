@@ -75,6 +75,15 @@ pub async fn leave(
     Ok(Json(json!({ "ok": true })))
 }
 
+pub async fn kick(
+    State(s): State<AppState>,
+    AuthUser(p): AuthUser,
+    Path((id, target)): Path<(Uuid, Uuid)>,
+) -> AppResult<Json<Value>> {
+    let room = s.rooms.kick(p.id, id, target).await?;
+    Ok(Json(json!({ "room": room })))
+}
+
 pub async fn start(
     State(s): State<AppState>,
     AuthUser(p): AuthUser,

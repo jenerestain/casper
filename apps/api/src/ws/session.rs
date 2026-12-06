@@ -46,6 +46,7 @@ pub async fn run(state: AppState, socket: WebSocket, profile: Profile, creds: Cr
             "heartbeat_ms": heartbeat.as_millis() as u64,
             "idle_timeout_ms": idle.as_millis() as u64,
             "reconnect_grace_ms": state.config.reconnect_grace.as_millis() as u64,
+            "abandon_after_ms": state.config.abandon_after.as_millis() as u64,
             "server_time": chrono::Utc::now(),
         }),
     ));
@@ -276,9 +277,32 @@ async fn resume(
     if let Some((room, user)) = prev_offline {
         presence::on_disconnect(state, room, user);
     }
-    if newly_online {
-        presence::on_connect(state, p.room_id, me.id).await;
+    // A kick/leave that committed between `ensure_member` and the attach above has already run
+    // its eviction (which could not see this socket). Membership is re-checked now that the
+    // socket is attached: either that change is visible here (-> refuse and detach), or its
+    // eviction runs after the attach and removes this socket. Any later failure detaches too.
+    let attached = async {
+        state.rooms.ensure_member(p.room_id, me.id).await?;
+        if newly_online {
+            presence::on_connect(state, p.room_id, me.id).await;
+        }
+        build_snapshot(state, me, p).await
     }
+    .await;
+    let snapshot = match attached {
+        Ok(s) => s,
+        Err(e) => {
+            if let Some((room, user)) = state.hub.detach_conn(conn) {
+                presence::on_disconnect(state, room, user);
+            }
+            return Err(e);
+        }
+    };
+    tx.send(snapshot);
+    Ok(())
+}
+
+async fn build_snapshot(state: &AppState, me: &Profile, p: ResumePayload) -> AppResult<ServerMsg> {
     let seq = state.hub.seq(p.room_id);
     let detail = state.rooms.detail_for(p.room_id, me.id).await?;
     let game = state
@@ -302,7 +326,7 @@ async fn resume(
             json!({ "user_id": m.user_id, "state": st })
         })
         .collect();
-    tx.send(ServerMsg::new(
+    Ok(ServerMsg::new(
         "room.snapshot",
         seq,
         json!({
@@ -313,6 +337,5 @@ async fn resume(
             "resumed_from_seq": p.last_seq,
             "you": me.id,
         }),
-    ));
-    Ok(())
+    ))
 }

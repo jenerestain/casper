@@ -158,7 +158,7 @@
   }
   @keyframes px-spin { to { transform: rotate(360deg); } }
   @keyframes px-blink { 50% { opacity: 0.25; } }
-  @keyframes px-pop { 0% { transform: translateY(8px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  @keyframes px-pop { 0% { transform: translateY(8px); } 100% { transform: none; } }
   @keyframes px-slide-up { from { transform: translateY(100%); } to { transform: none; } }
   @keyframes px-slide-right { from { transform: translateX(100%); } to { transform: none; } }
   @keyframes px-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }

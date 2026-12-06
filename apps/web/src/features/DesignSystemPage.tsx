@@ -2,10 +2,12 @@ import { ErrorView } from './errors/ErrorScreen';
 import { ERROR_CATALOG } from '../lib/errorCatalog';
 import { useState } from 'react';
 import {
-  Avatar, Badge, Box, Button, Card, ConnectionBanner, Container, Divider, Field, GemIcon, Grid, Heading, ICON_NAMES, Icon, IconButton, Inline, Input, Modal, Panel, Progress, Select, Sheet, Spinner, Stack, Tabs, Text, ToastProvider, ToggleTile, PlayerCard, useToast,
+  Avatar, Badge, Box, Button, Card, ConnectionBanner, Container, Divider, ExampleBox, Field, GemIcon, Grid, Heading, ICON_NAMES, Icon, IconButton, Inline, Input, Modal, Panel, Progress, Select, Sheet, Spinner, Stack, Tabs, Text, ToastProvider, ToggleTile, PlayerCard, useToast,
 } from '../design-system';
 import { CostPips, GemCounts, MiniCard } from './game/parts';
 import { Logo } from './Logo';
+import { HowToPlayButton, HowToPlayContent } from './help/HowToPlay';
+import { GamePreview } from './preview/GamePreview';
 import { emptyTokens, type Card as CardT } from '../lib/protocol';
 
 const COLORS = ['bg', 'surface', 'surface-2', 'surface-3', 'line', 'text', 'muted', 'faint', 'primary', 'primary-strong', 'accent', 'success', 'warning', 'danger', 'info', 'gem-white', 'gem-blue', 'gem-green', 'gem-red', 'gem-black', 'gem-gold', 'table', 'wood'];
@@ -201,6 +203,23 @@ function Page() {
               <ToggleTile pressed badge={2} aria-label="Selected tile">2</ToggleTile>
               <PlayerCard active>Active player</PlayerCard>
             </Inline>
+            <Panel title="Help: ExampleBox + HelpSection (How to play)">
+              <ExampleBox caption="ExampleBox frames a small illustration with a caption.">
+                <MiniCard card={sampleCard} />
+                <GemIcon gem="gold" size={32} />
+              </ExampleBox>
+              <Inline gap={2} wrap>
+                <HowToPlayButton />
+                <HowToPlayButton variant="icon" />
+              </Inline>
+              <details>
+                <summary className="cursor-pointer text-sm text-accent">Show the How to play content inline</summary>
+                <div className="mt-3"><HowToPlayContent /></div>
+              </details>
+            </Panel>
+            <Panel title="Landing game preview (scripted demo on the real 3D board)">
+              <GamePreview className="w-full max-w-xl" />
+            </Panel>
             <Card tone="raised"><Text size="sm" tone="muted">The 3D table (cards, tokens, nobles) is built in Three.js with procedural 8-bit textures; its palette is read from the same CSS tokens shown above.</Text></Card>
           </Section>
         </Stack>

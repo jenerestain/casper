@@ -27,6 +27,8 @@ pub struct Room {
     pub name: String,
     pub host_id: Uuid,
     pub max_players: i16,
+    /// Private rooms are not listed; joining needs the room link or code.
+    pub is_private: bool,
     /// lobby | playing | finished | closed
     pub status: String,
     pub game_id: Option<Uuid>,

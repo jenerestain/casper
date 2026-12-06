@@ -3,7 +3,7 @@ import { initialState, lastChatId, mergeChat, reduce, Store, type ClientState } 
 import type { ChatMessage, GameState, RoomDetail, RoomSummary, ServerMessage } from './protocol';
 
 const room = (over: Partial<RoomDetail> = {}): RoomDetail => ({
-  id: 'r1', code: 'ABC123', name: 'Room', host_id: 'u1', max_players: 4, status: 'lobby', game_id: null,
+  id: 'r1', code: 'ABC123', name: 'Room', host_id: 'u1', max_players: 4, is_private: false, status: 'lobby', game_id: null,
   created_at: '', updated_at: '', members: [], ...over,
 });
 const chat = (id: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -71,6 +71,7 @@ describe('reducer', () => {
     expect(s.room!.name).toBe('New');
     expect(reduce(s, msg('room.left', { room_id: 'r1' })).ended).toBe('left');
     expect(reduce(s, msg('room.closed', { room_id: 'r1' })).ended).toBe('closed');
+    expect(reduce(s, msg('room.kicked', { room_id: 'r1', reason: 'kicked_by_host' })).ended).toBe('kicked');
   });
 
   it('maintains the lobby list (snapshot, upsert, remove)', () => {
@@ -99,5 +100,15 @@ describe('reducer', () => {
     st.dispatch(msg('welcome', { user: { id: 'u1' } }));
     expect(n).toBe(1);
     expect(st.getState().me!.id).toBe('u1');
+  });
+
+  it('keeps the server disconnect limits from welcome (and across a room reset)', () => {
+    const st = new Store();
+    st.dispatch(msg('welcome', { user: { id: 'u1' }, reconnect_grace_ms: 180000, abandon_after_ms: 900000 }));
+    expect(st.getState().limits).toEqual({ reconnectGraceMs: 180000, abandonAfterMs: 900000 });
+    st.dispatch({ kind: 'local/reset_room' });
+    expect(st.getState().limits).toEqual({ reconnectGraceMs: 180000, abandonAfterMs: 900000 });
+    st.dispatch(msg('welcome', { user: { id: 'u1' } })); // an older server without the field
+    expect(st.getState().limits).not.toBeNull();
   });
 });

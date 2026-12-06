@@ -54,7 +54,7 @@ export function ActionDock({ ctl, view, game, lastEvent, turnName, over, onOpenH
                   <Text size="xs" tone="muted">
                     Tier {sel.card.tier} · {sel.card.points} pts · {gemLabel(sel.card.bonus)} discount
                   </Text>
-                  <CostPips cost={sel.card.cost} discount={discountedCost(sel.card, myBonus!)} />
+                  <CostPips cost={sel.card.cost} remaining={discountedCost(sel.card, myBonus!)} />
                 </Stack>
               </Inline>
             ) : (

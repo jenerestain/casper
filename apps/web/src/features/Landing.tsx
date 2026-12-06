@@ -1,17 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Button, Container, Heading, Inline, Stack, Text, GemIcon, Card } from '../design-system';
 import { Logo } from './Logo';
-import { whoami } from '../lib/kratos';
+import { sessionState } from '../lib/kratos';
 import { withErrorBoundary } from './errors/ErrorBoundary';
+import { GamePreview } from './preview/GamePreview';
+import { HowToPlayButton } from './help/HowToPlay';
 
 function LandingUnguarded() {
-  const [user, setUser] = useState<string | null | undefined>(undefined);
+  const [session, setSession] = useState<Awaited<ReturnType<typeof sessionState>> | undefined>(undefined);
   useEffect(() => {
-    void whoami().then((w) => setUser(w ? (w.identity?.traits?.username ?? 'player') : null));
+    void sessionState().then(setSession);
   }, []);
+  const user = session?.state === 'user' ? session.username : null;
+  const guest = session?.state === 'guest';
+  // Until the probe answers, lay the page out as for a guest (the common case) so nothing jumps.
+  const wide = session === undefined || guest;
   return (
     <main>
-      <Container size="md" className="flex min-h-dvh flex-col justify-center py-8">
+      <Container size={wide ? 'lg' : 'md'} className="flex min-h-dvh flex-col justify-center py-8">
+        <div className={wide ? 'grid items-center gap-8 sm:landscape:grid-cols-2 lg:grid-cols-2 lg:gap-12 sm:landscape:gap-6' : undefined}>
         <Stack gap={8} align="center" className="text-center">
           <Logo size="lg" />
           <Inline gap={3} justify="center" wrap>
@@ -29,7 +36,7 @@ function LandingUnguarded() {
           </Stack>
           <Card className="w-full max-w-sm" padding={5}>
             <Stack gap={3}>
-              {user === undefined ? (
+              {session === undefined ? (
                 <Text tone="muted" size="sm">
                   Checking session…
                 </Text>
@@ -58,9 +65,12 @@ function LandingUnguarded() {
                   </a>
                 </>
               )}
+              <HowToPlayButton block />
             </Stack>
           </Card>
         </Stack>
+        {guest ? <GamePreview className="w-full max-w-xl justify-self-center" /> : session === undefined ? <div aria-hidden className="min-h-96 w-full max-w-xl justify-self-center max-lg:hidden" /> : null}
+        </div>
       </Container>
     </main>
   );

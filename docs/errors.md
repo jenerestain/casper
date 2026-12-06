@@ -14,7 +14,7 @@ Every failure uses the same on-brand screen (pixel ghost, status code, friendly 
 | Maintenance mode | edge nginx | 503 | `infra/scripts/maintenance.sh on\|off\|status` toggles a flag file (`infra/maintenance/on`, mounted into nginx): effective on the next request, **nginx is not restarted**. Alternative: `CASPER_MAINTENANCE=1` in `.env` + recreate nginx (envsubst; the value must be exactly `1`). `/healthz` and `/_edge/*` stay up. |
 | Kratos errors (`/auth/error?id=`) | web app | 200 | mapped by error id to friendly copy + action; `redirect_browser_to` is followed only if it resolves to this origin |
 | Static info pages | web container `/error/{401,403,404,429,500,502,503,504,offline,maintenance}` | 200 | for linking / previews. They **never** auto-retry or navigate (only real error responses do); "Try again" goes to a same-origin `?return=` or `/`. |
-| Island crash, room/game not found, not a member | in-app (`ErrorBoundary`, `ErrorView compact`) | n/a | the room error screen also clears the remembered room |
+| Island crash, room/game not found, not a member, **kicked by the host** (`kicked` key: `room.kicked` WS event or `403 kicked_from_room` on join) | in-app (`ErrorBoundary`, `ErrorView compact`) | n/a | the room error screen also clears the remembered room |
 
 ## Operational notes
 

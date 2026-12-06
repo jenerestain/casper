@@ -26,12 +26,14 @@ export interface ClientState {
   /** true once a room.snapshot has been applied since the page loaded */
   synced: boolean;
   /** the server told us we are no longer in this room */
-  ended: 'left' | 'closed' | null;
+  ended: 'left' | 'closed' | 'kicked' | null;
   lobby: RoomSummary[] | null;
   /** counts unread chat messages from others while the chat is closed */
   unread: number;
   /** last event batch, for animation: version it belongs to */
   lastEvents: { version: number; events: GameState['events']; reason: GameState['reason'] } | null;
+  /** the server's disconnect policy, from `welcome` (shown in the rules text) */
+  limits: { reconnectGraceMs: number; abandonAfterMs: number } | null;
 }
 
 export const initialState: ClientState = {
@@ -46,6 +48,7 @@ export const initialState: ClientState = {
   lobby: null,
   unread: 0,
   lastEvents: null,
+  limits: null,
 };
 
 export type LocalAction =
@@ -109,7 +112,7 @@ function reduceLocal(state: ClientState, a: LocalAction): ClientState {
     case 'local/room':
       return { ...state, room: a.room, ended: null };
     case 'local/reset_room':
-      return { ...initialState, me: state.me, lobby: state.lobby };
+      return { ...initialState, me: state.me, lobby: state.lobby, limits: state.limits };
     case 'local/read':
       return state.unread === 0 ? state : { ...state, unread: 0 };
     case 'local/lobby':
@@ -122,7 +125,11 @@ export function reduce(state: ClientState, action: StoreAction): ClientState {
   const msg = action;
   switch (msg.type) {
     case 'welcome':
-      return { ...state, me: msg.payload.user };
+      {
+      const { reconnect_grace_ms: grace, abandon_after_ms: abandon } = msg.payload;
+      const limits = typeof grace === 'number' && typeof abandon === 'number' ? { reconnectGraceMs: grace, abandonAfterMs: abandon } : state.limits;
+      return { ...state, me: msg.payload.user, limits };
+    }
     case 'lobby.snapshot':
       return { ...state, lobby: msg.payload.rooms };
     case 'lobby.room_upsert': {
@@ -156,6 +163,8 @@ export function reduce(state: ClientState, action: StoreAction): ClientState {
       return { ...state, ended: 'left' };
     case 'room.closed':
       return { ...state, ended: 'closed' };
+    case 'room.kicked':
+      return { ...state, ended: 'kicked' };
     case 'presence':
       return { ...state, presence: { ...state.presence, [msg.payload.user_id]: msg.payload.state } };
     case 'game.state': {

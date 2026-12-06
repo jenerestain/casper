@@ -449,6 +449,7 @@ export class BoardScene {
     };
     for (const e of ev) {
       if (e.type === 'took_tokens') fly(Number(e.player), e.tokens as Tokens, false);
+      else if (e.type === 'reserved' && e.gold_gained) fly(Number(e.player), { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 1 }, false);
       else if (e.type === 'discarded') fly(Number(e.player), e.tokens as Tokens, true);
       else if (e.type === 'purchased' && e.payment) fly(Number(e.player), e.payment as Tokens, true);
     }

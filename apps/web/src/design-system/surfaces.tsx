@@ -64,3 +64,30 @@ export function EmptyState({ title, children, icon }: { title: string; children?
     </Stack>
   );
 }
+
+/** A titled block of reading content (rules, help). Renders a labelled `<section>`. */
+export function HelpSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <Stack as="section" gap={2} aria-labelledby={id}>
+      <Heading level={4} size={3} tone="primary" id={id}>
+        {title}
+      </Heading>
+      {children}
+    </Stack>
+  );
+}
+
+/** An unbulleted list (`<ul>`) with design-system spacing. */
+export function PlainList({ gap = 1, className, ...rest }: { gap?: 0 | 1 | 2 | 3 | 4 } & ComponentPropsWithoutRef<'ul'>) {
+  return <Stack as="ul" gap={gap} className={cx('m-0 list-none p-0', className)} {...rest} />;
+}
+
+/** A small framed illustration with a caption — "what this looks like" inside explanatory text. */
+export function ExampleBox({ caption, children, className, ...rest }: { caption?: ReactNode } & ComponentPropsWithoutRef<'figure'>) {
+  return (
+    <figure className={cx('m-0 flex flex-col gap-2 rounded-md border-2 border-line bg-bg p-3', className)} {...rest}>
+      <div className="flex flex-wrap items-center gap-2">{children}</div>
+      {caption ? <figcaption className="text-xs text-muted">{caption}</figcaption> : null}
+    </figure>
+  );
+}

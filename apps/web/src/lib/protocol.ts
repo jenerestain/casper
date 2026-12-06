@@ -115,6 +115,8 @@ export interface RoomDetail {
   name: string;
   host_id: string;
   max_players: number;
+  /** private rooms are not listed; joining needs the link or code */
+  is_private: boolean;
   status: RoomStatus;
   game_id: string | null;
   created_at: string;
@@ -171,6 +173,8 @@ export interface WelcomePayload {
   heartbeat_ms: number;
   idle_timeout_ms: number;
   reconnect_grace_ms: number;
+  /** total time offline (from the disconnect) after which a seat forfeits */
+  abandon_after_ms: number;
   server_time: string;
 }
 
@@ -210,11 +214,16 @@ export type ServerMessage =
   | Envelope<{ room: RoomDetail }> & { type: 'room.updated' }
   | Envelope<{ room_id: string }> & { type: 'room.left' }
   | Envelope<{ room_id: string }> & { type: 'room.closed' }
+  | Envelope<{ room_id: string; reason: 'kicked_by_host' }> & { type: 'room.kicked' }
   | Envelope<{ user_id: string; state: LivePresence; grace_ms?: number }> & { type: 'presence' }
   | Envelope<GameState> & { type: 'game.state' }
   | Envelope<{ message: ChatMessage }> & { type: 'chat.message' };
 
-/** Room-scoped broadcasts increment the room seq by exactly one. */
+/**
+ * Room-scoped broadcasts increment the room seq by exactly one. `room.kicked` / `room.left` /
+ * `room.closed` are connection-scoped (seq 0) and must NOT be listed here, or the gap detector
+ * would treat them as stale duplicates and drop them.
+ */
 export const ROOM_EVENT_TYPES = new Set(['presence', 'room.updated', 'game.state', 'chat.message']);
 
 export function emptyTokens(): Tokens {

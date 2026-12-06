@@ -37,6 +37,8 @@ pub struct CreateRoomInput {
     pub name: String,
     #[serde(default = "default_max")]
     pub max_players: i64,
+    #[serde(default)]
+    pub private: bool,
 }
 fn default_max() -> i64 {
     4
@@ -46,6 +48,7 @@ fn default_max() -> i64 {
 pub struct CreateRoom {
     pub name: String,
     pub max_players: i16,
+    pub private: bool,
 }
 
 pub fn create_room(i: CreateRoomInput) -> Result<CreateRoom, AppError> {
@@ -64,7 +67,19 @@ pub fn create_room(i: CreateRoomInput) -> Result<CreateRoom, AppError> {
     e.finish(CreateRoom {
         name,
         max_players: i.max_players as i16,
+        private: i.private,
     })
+}
+
+/// A host cannot kick themselves (they leave instead; the host role then passes on).
+pub fn kick_target(actor: Uuid, target: Uuid) -> Result<(), AppError> {
+    if actor == target {
+        return Err(AppError::bad_request(
+            "cannot_kick_self",
+            "You cannot kick yourself; leave the room instead",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,8 +90,9 @@ pub struct JoinByCodeInput {
 pub fn room_code(raw: &str) -> Result<String, AppError> {
     let code = raw.trim().to_ascii_uppercase();
     let mut e = Errors::default();
-    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
-        e.add("code", "must be 6 letters/digits");
+    // 6 for public tables, 10 for private ones (not guessable by trying codes).
+    if !matches!(code.len(), 6 | 10) || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        e.add("code", "must be 6 or 10 letters/digits");
     }
     e.finish(code)
 }
@@ -230,20 +246,23 @@ mod tests {
         let ok = create_room(CreateRoomInput {
             name: "  Table 1 ".into(),
             max_players: 3,
+            private: false,
         })
         .unwrap();
         assert_eq!(
             ok,
             CreateRoom {
                 name: "Table 1".into(),
-                max_players: 3
+                max_players: 3,
+                private: false
             }
         );
         for bad in [1, 5, 0, -2] {
             assert!(
                 create_room(CreateRoomInput {
                     name: "x".into(),
-                    max_players: bad
+                    max_players: bad,
+                    private: false,
                 })
                 .is_err()
             );
@@ -251,20 +270,23 @@ mod tests {
         assert!(
             create_room(CreateRoomInput {
                 name: "   ".into(),
-                max_players: 2
+                max_players: 2,
+                private: false,
             })
             .is_err()
         );
         assert!(
             create_room(CreateRoomInput {
                 name: "a".repeat(41),
-                max_players: 2
+                max_players: 2,
+                private: false,
             })
             .is_err()
         );
         let err = create_room(CreateRoomInput {
             name: "".into(),
             max_players: 9,
+            private: false,
         })
         .unwrap_err();
         let d = err.details.unwrap();
@@ -272,9 +294,25 @@ mod tests {
     }
 
     #[test]
+    fn private_flag_and_kick_target() {
+        let r = create_room(CreateRoomInput {
+            name: "x".into(),
+            max_players: 2,
+            private: true,
+        })
+        .unwrap();
+        assert!(r.private);
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        assert!(kick_target(a, b).is_ok());
+        assert_eq!(kick_target(a, a).unwrap_err().code, "cannot_kick_self");
+    }
+
+    #[test]
     fn codes() {
         assert_eq!(room_code(" ab3d9z ").unwrap(), "AB3D9Z");
+        assert_eq!(room_code("abcdefgh23").unwrap(), "ABCDEFGH23");
         assert!(room_code("abc").is_err());
+        assert!(room_code("abcdefgh2").is_err());
         assert!(room_code("abc-ef").is_err());
     }
 

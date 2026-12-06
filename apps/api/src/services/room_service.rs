@@ -11,11 +11,22 @@ use crate::{
 
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-pub fn generate_code() -> String {
-    let b = *Uuid::new_v4().as_bytes();
-    (0..6)
-        .map(|i| CODE_ALPHABET[b[i] as usize % CODE_ALPHABET.len()] as char)
+/// Public tables get a short, typeable code; private ones a 10-character code (50 bits) so
+/// that the code cannot be found by guessing. Characters come straight from the OS CSPRNG
+/// (`getrandom`); the alphabet has 32 symbols so `byte & 31` is uniform (no modulo bias).
+/// The room id is a separate random UUID (v4); a private room is joined with the code only.
+pub fn generate_code(private: bool) -> String {
+    let mut b = [0u8; 10];
+    getrandom::fill(&mut b).expect("OS randomness unavailable");
+    debug_assert_eq!(CODE_ALPHABET.len(), 32);
+    b.iter()
+        .take(if private { 10 } else { 6 })
+        .map(|x| CODE_ALPHABET[(x & 31) as usize] as char)
         .collect()
+}
+
+fn kicked_error() -> AppError {
+    AppError::forbidden("kicked_from_room", "The host removed you from this room")
 }
 
 pub struct RoomService {
@@ -74,6 +85,10 @@ impl RoomService {
             return Err(AppError::not_found("room_not_found", "No such room"));
         }
         if !rooms::is_member(&mut c, room, user).await? {
+            // A kicked player who was offline never got `room.kicked`: tell them why.
+            if rooms::is_banned(&mut c, room, user).await? {
+                return Err(kicked_error());
+            }
             return Err(AppError::forbidden(
                 "not_a_member",
                 "You are not in this room",
@@ -93,10 +108,18 @@ impl RoomService {
         }
         let mut room: Option<Room> = None;
         for _ in 0..5 {
-            let code = generate_code();
+            let code = generate_code(input.private);
             if rooms::find_by_code(&mut tx, &code).await?.is_none() {
                 room = Some(
-                    rooms::insert(&mut tx, host, &input.name, input.max_players, &code).await?,
+                    rooms::insert(
+                        &mut tx,
+                        host,
+                        &input.name,
+                        input.max_players,
+                        &code,
+                        input.private,
+                    )
+                    .await?,
                 );
                 break;
             }
@@ -118,10 +141,21 @@ impl RoomService {
         }
         .ok_or_else(|| AppError::not_found("room_not_found", "No room with that code"))?
         .id;
-        self.join(user, id).await
+        self.join_inner(user, id, true).await
     }
 
+    /// Join by room id. Private rooms cannot be joined this way (the id is not a secret: it is
+    /// visible to members and in URLs); non-members get `room_not_found`, as if it did not exist.
     pub async fn join(&self, user: Uuid, room_id: Uuid) -> AppResult<RoomDetail> {
+        self.join_inner(user, room_id, false).await
+    }
+
+    async fn join_inner(
+        &self,
+        user: Uuid,
+        room_id: Uuid,
+        with_code: bool,
+    ) -> AppResult<RoomDetail> {
         let mut tx = self.pool.begin().await?;
         let room = rooms::find_for_update(&mut tx, room_id)
             .await?
@@ -133,6 +167,12 @@ impl RoomService {
                 .detail(room_id)
                 .await?
                 .ok_or_else(|| AppError::internal("room vanished"));
+        }
+        if room.is_private && !with_code {
+            return Err(AppError::not_found("room_not_found", "No such room"));
+        }
+        if rooms::is_banned(&mut tx, room_id, user).await? {
+            return Err(kicked_error());
         }
         if room.status != "lobby" {
             return Err(AppError::conflict(
@@ -194,8 +234,60 @@ impl RoomService {
             room_id,
             user_id: user,
         });
-        self.bus.publish(AppEvent::RoomChanged { room_id });
+        if deleted {
+            self.bus.publish(AppEvent::RoomDeleted {
+                room_id,
+                was_private: room.is_private,
+            });
+        } else {
+            self.bus.publish(AppEvent::RoomChanged { room_id });
+        }
         Ok(())
+    }
+
+    /// Host removes a player from the waiting room and bans them from it. Only while the room is
+    /// in the lobby: once the game runs, a player leaves through resign/forfeit (see docs/rules.md).
+    pub async fn kick(&self, actor: Uuid, room_id: Uuid, target: Uuid) -> AppResult<RoomDetail> {
+        validators::kick_target(actor, target)?;
+        let mut tx = self.pool.begin().await?;
+        let room = rooms::find_for_update(&mut tx, room_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("room_not_found", "No such room"))?;
+        if !rooms::is_member(&mut tx, room_id, actor).await? {
+            return Err(AppError::forbidden(
+                "not_a_member",
+                "You are not in this room",
+            ));
+        }
+        if room.host_id != actor {
+            return Err(AppError::forbidden(
+                "not_host",
+                "Only the host can kick players",
+            ));
+        }
+        if room.status != "lobby" {
+            return Err(AppError::conflict(
+                "game_in_progress",
+                "Players can only be kicked before the game starts",
+            ));
+        }
+        if !rooms::remove_member(&mut tx, room_id, target).await? {
+            return Err(AppError::not_found(
+                "target_not_member",
+                "That player is not in this room",
+            ));
+        }
+        rooms::ban(&mut tx, room_id, target, actor).await?;
+        tx.commit().await?;
+        self.bus.publish(AppEvent::MemberKicked {
+            room_id,
+            user_id: target,
+        });
+        self.bus.publish(AppEvent::RoomChanged { room_id });
+        // Built here (the actor is still a member) so a successful kick can never answer 403.
+        self.detail(room_id)
+            .await?
+            .ok_or_else(|| AppError::internal("room vanished"))
     }
 
     pub async fn set_presence(&self, room: Uuid, user: Uuid, presence: &str) -> AppResult<bool> {
@@ -231,11 +323,15 @@ mod tests {
 
     #[test]
     fn codes_are_valid_and_varied() {
-        let a = generate_code();
-        let b = generate_code();
+        let a = generate_code(false);
+        let b = generate_code(false);
         assert_eq!(a.len(), 6);
+        let p = generate_code(true);
+        assert_eq!(p.len(), 10);
+        assert!(validators::room_code(&p).is_ok());
         assert!(validators::room_code(&a).is_ok());
         assert_ne!(a, b);
+        assert!(p.chars().all(|c| CODE_ALPHABET.contains(&(c as u8))));
         assert!(!a.contains(['0', 'O', '1', 'I']));
     }
 }

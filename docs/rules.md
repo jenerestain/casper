@@ -80,6 +80,11 @@ development cards; still tied → shared win (`winners` has several ids).
   one active player remains the game ends immediately (`Event::GameEnded`): the
   last player standing wins, nobody if all forfeited. Errors: `AlreadyForfeited`,
   `GameOver`. Old saved states without the field load (`forfeited` defaults to false).
+* **Kicking is a room rule, not a game rule** (see `docs/protocol.md`): the host can kick
+  players only in the *waiting room*. Once the game runs a player can only leave by
+  `forfeit` (resign, or the automatic forfeit after a long disconnect), so a host cannot
+  force a forfeit and the engine needs no new action. A kicked player is banned from that
+  room. If the host leaves the waiting room, the earliest remaining member becomes host.
 * `Event::redact(viewer)` hides which card was blind-reserved from other viewers.
 * `all_cards()`, `all_nobles()` – static data.
 

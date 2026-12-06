@@ -40,8 +40,19 @@ pub enum AppEvent {
     RoomChanged {
         room_id: Uuid,
     },
+    /// The room row is gone (last member left). `was_private` decides whether the lobby is told:
+    /// nothing about a private room may ever reach a `lobby.*` message.
+    RoomDeleted {
+        room_id: Uuid,
+        was_private: bool,
+    },
     /// A user is no longer a member of the room.
     MemberLeft {
+        room_id: Uuid,
+        user_id: Uuid,
+    },
+    /// The host removed a user from a waiting room (they are also banned from it).
+    MemberKicked {
         room_id: Uuid,
         user_id: Uuid,
     },

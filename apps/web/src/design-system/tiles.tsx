@@ -34,12 +34,14 @@ export interface PlayerCardProps extends Omit<ComponentPropsWithoutRef<'div'>, '
   active?: boolean;
   /** greyed out (e.g. a forfeited player) */
   dimmed?: boolean;
+  /** drop the minimum width so the card can shrink inside a grid (the preview strip) */
+  compact?: boolean;
 }
 
 /** Compact framed panel for one player in the table strip. */
-export function PlayerCard({ active, dimmed, className, children, ...rest }: PlayerCardProps) {
+export function PlayerCard({ active, dimmed, compact, className, children, ...rest }: PlayerCardProps) {
   return (
-    <Box p={2} className={cx('min-w-42 flex-1 rounded-md border-2 bg-surface-2 max-sm:p-1.5', active ? 'border-accent' : 'border-line', dimmed && 'opacity-60 grayscale', className)} {...rest}>
+    <Box p={2} className={cx(compact ? 'min-w-0' : 'min-w-42', 'flex-1 rounded-md border-2 bg-surface-2 max-sm:p-1.5', active ? 'border-accent' : 'border-line', dimmed && 'opacity-60 grayscale', className)} {...rest}>
       {children}
     </Box>
   );
