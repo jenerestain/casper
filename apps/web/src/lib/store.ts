@@ -32,6 +32,8 @@ export interface ClientState {
   unread: number;
   /** last event batch, for animation: version it belongs to */
   lastEvents: { version: number; events: GameState['events']; reason: GameState['reason'] } | null;
+  /** the server's disconnect policy, from `welcome` (shown in the rules text) */
+  limits: { reconnectGraceMs: number; abandonAfterMs: number } | null;
 }
 
 export const initialState: ClientState = {
@@ -46,6 +48,7 @@ export const initialState: ClientState = {
   lobby: null,
   unread: 0,
   lastEvents: null,
+  limits: null,
 };
 
 export type LocalAction =
@@ -109,7 +112,7 @@ function reduceLocal(state: ClientState, a: LocalAction): ClientState {
     case 'local/room':
       return { ...state, room: a.room, ended: null };
     case 'local/reset_room':
-      return { ...initialState, me: state.me, lobby: state.lobby };
+      return { ...initialState, me: state.me, lobby: state.lobby, limits: state.limits };
     case 'local/read':
       return state.unread === 0 ? state : { ...state, unread: 0 };
     case 'local/lobby':
@@ -122,7 +125,11 @@ export function reduce(state: ClientState, action: StoreAction): ClientState {
   const msg = action;
   switch (msg.type) {
     case 'welcome':
-      return { ...state, me: msg.payload.user };
+      {
+      const { reconnect_grace_ms: grace, abandon_after_ms: abandon } = msg.payload;
+      const limits = typeof grace === 'number' && typeof abandon === 'number' ? { reconnectGraceMs: grace, abandonAfterMs: abandon } : state.limits;
+      return { ...state, me: msg.payload.user, limits };
+    }
     case 'lobby.snapshot':
       return { ...state, lobby: msg.payload.rooms };
     case 'lobby.room_upsert': {

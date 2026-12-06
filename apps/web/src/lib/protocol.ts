@@ -173,6 +173,8 @@ export interface WelcomePayload {
   heartbeat_ms: number;
   idle_timeout_ms: number;
   reconnect_grace_ms: number;
+  /** total time offline (from the disconnect) after which a seat forfeits */
+  abandon_after_ms: number;
   server_time: string;
 }
 

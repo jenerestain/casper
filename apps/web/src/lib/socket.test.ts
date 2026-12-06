@@ -36,7 +36,7 @@ class FakeWS implements WebSocketLike {
   }
 }
 
-const welcome = { protocol: 1, conn_id: 'c', user: { id: 'u1' }, heartbeat_ms: 15000, idle_timeout_ms: 45000, reconnect_grace_ms: 60000, server_time: '' };
+const welcome = { protocol: 1, conn_id: 'c', user: { id: 'u1' }, heartbeat_ms: 15000, idle_timeout_ms: 45000, reconnect_grace_ms: 60000, abandon_after_ms: 300000, server_time: '' };
 const snapshot = (seq: number) => ({ room: { id: 'r1' }, game: null, chat: [], presence: [], resumed_from_seq: seq, you: 'u1' });
 const made: CasperSocket[] = [];
 const last = () => FakeWS.instances[FakeWS.instances.length - 1]!;

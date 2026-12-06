@@ -163,7 +163,7 @@ The HTTP handshake fails (JSON error, §2) with 401/403 when the ticket (`invali
 
 | type | seq | payload |
 |---|---|---|
-| `welcome` | 0 | `{protocol:1, conn_id, user: Profile, heartbeat_ms, idle_timeout_ms, reconnect_grace_ms, server_time}` — first message on every connection |
+| `welcome` | 0 | `{protocol:1, conn_id, user: Profile, heartbeat_ms, idle_timeout_ms, reconnect_grace_ms, abandon_after_ms, server_time}` — first message on every connection |
 | `pong` | 0 | `{t, server_time}` |
 | `ack` | 0 | `{reply_to, type?, …}` (see §4.2) |
 | `error` | 0 | `{reply_to, code, message, details?}` (`reply_to` 0 when the frame couldn't be parsed) |

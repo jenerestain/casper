@@ -101,4 +101,14 @@ describe('reducer', () => {
     expect(n).toBe(1);
     expect(st.getState().me!.id).toBe('u1');
   });
+
+  it('keeps the server disconnect limits from welcome (and across a room reset)', () => {
+    const st = new Store();
+    st.dispatch(msg('welcome', { user: { id: 'u1' }, reconnect_grace_ms: 180000, abandon_after_ms: 900000 }));
+    expect(st.getState().limits).toEqual({ reconnectGraceMs: 180000, abandonAfterMs: 900000 });
+    st.dispatch({ kind: 'local/reset_room' });
+    expect(st.getState().limits).toEqual({ reconnectGraceMs: 180000, abandonAfterMs: 900000 });
+    st.dispatch(msg('welcome', { user: { id: 'u1' } })); // an older server without the field
+    expect(st.getState().limits).not.toBeNull();
+  });
 });

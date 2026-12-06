@@ -46,6 +46,7 @@ pub async fn run(state: AppState, socket: WebSocket, profile: Profile, creds: Cr
             "heartbeat_ms": heartbeat.as_millis() as u64,
             "idle_timeout_ms": idle.as_millis() as u64,
             "reconnect_grace_ms": state.config.reconnect_grace.as_millis() as u64,
+            "abandon_after_ms": state.config.abandon_after.as_millis() as u64,
             "server_time": chrono::Utc::now(),
         }),
     ));
