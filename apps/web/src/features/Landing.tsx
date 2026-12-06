@@ -28,17 +28,17 @@ function LandingUnguarded() {
           </Inline>
           <Stack gap={3} align="center">
             <Heading level={2} tone="default">
-              Collect gems. Build your engine. Court the nobles.
+              Collect shiny gems. Build your hoard. Charm the nobles.
             </Heading>
             <Text size="base" tone="muted" className="max-w-prose">
-              A pixel-art card game for 2–4 players. First to 15 prestige wins — play on your phone or desktop, and pick up right where you left off if your connection drops.
+              A cozy pixel-art card game for 2–4 players. Grab gems, snap up cards and race your friends to 15 points — on your phone or your computer.
             </Text>
           </Stack>
           <Card className="w-full max-w-sm" padding={5}>
             <Stack gap={3}>
               {session === undefined ? (
                 <Text tone="muted" size="sm">
-                  Checking session…
+                  Just a moment…
                 </Text>
               ) : user ? (
                 <>

@@ -21,17 +21,17 @@ export interface DemoFrame {
 
 export const DEMO_NAMES = ['You', 'Mika'] as const;
 
-export const DEMO_INTRO = 'A table of Casper. Gems, cards and nobles — here is how a few turns go.';
+export const DEMO_INTRO = 'Welcome to the table! Watch a few quick turns to see how Casper plays.';
 
 /** One caption per recorded move, in order (see `script.json`). */
 export const DEMO_CAPTIONS: readonly string[] = [
-  'You take three different gems.',
-  'Mika takes two red — allowed because the pile held 4 or more.',
-  'You buy a card with your gems. It is now a permanent discount.',
-  'Mika reserves a hidden top card of a deck and gets a gold gem.',
-  'You take two white.',
-  'Mika buys a card, using gold as a wildcard for the missing black.',
-  'You reserve a face-up card for later and take a gold gem.',
+  'You grab three different gems.',
+  'Mika scoops up two red gems from a full pile.',
+  'You buy a card with your gems — it makes future cards cheaper for good!',
+  'Mika saves a mystery card for later and gets a bonus gold gem.',
+  'You take two white gems.',
+  'Mika buys a card, with a gold gem standing in for the missing black.',
+  'You save a card you have your eye on and pocket a gold gem.',
 ];
 
 interface Recorded {

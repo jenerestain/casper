@@ -120,16 +120,16 @@ export function GamePreview({ className }: { className?: string }) {
   const aspect = boardAspect(narrow ? COMPACT_BOUNDS : BOARD_BOUNDS);
 
   return (
-    <section ref={root} aria-label="Game preview" className={className} data-testid="game-preview" data-frame={index} data-playing={playing}>
+    <section ref={root} aria-label="Sneak peek of a game" className={className} data-testid="game-preview" data-frame={index} data-playing={playing}>
       <Card padding={3} className="w-full">
         <Stack gap={3}>
           <Inline justify="between" gap={2}>
-            <Badge tone="info">Preview</Badge>
+            <Badge tone="info">Sneak peek</Badge>
             <Inline gap={2}>
-              <Button size={btnSize} variant="ghost" onClick={() => setPlaying(!playing)} data-testid="preview-toggle" aria-label={playing ? 'Pause preview' : 'Play preview'}>
+              <Button size={btnSize} variant="ghost" onClick={() => setPlaying(!playing)} data-testid="preview-toggle" aria-label={playing ? 'Pause the sneak peek' : 'Play the sneak peek'}>
                 {playing ? 'Pause' : 'Play'}
               </Button>
-              <Button size={btnSize} variant="secondary" onClick={next} data-testid="preview-next" aria-label="Show next move">
+              <Button size={btnSize} variant="secondary" onClick={next} data-testid="preview-next" aria-label="See the next move">
                 Next move
               </Button>
             </Inline>
@@ -137,7 +137,7 @@ export function GamePreview({ className }: { className?: string }) {
 
           <div ref={boardBox} className="relative w-full overflow-hidden rounded-md border-2 border-line bg-bg" style={{ aspectRatio: aspect }} data-testid="preview-board">
             {show3d ? (
-              <Suspense fallback={<Placeholder>{<Spinner size={16} label="Setting the table" />}</Placeholder>}>
+              <Suspense fallback={<Placeholder>{<Spinner size={16} label="Setting the table…" />}</Placeholder>}>
                 <BoardCanvas
                   game={game}
                   affordable={NONE}
@@ -145,11 +145,11 @@ export function GamePreview({ className }: { className?: string }) {
                   onPick={noop}
                   animate={animate && !reduced}
                   events={frame.events}
-                  label="Preview of a Casper table: two players take gems, buy and reserve cards"
+                  label="A Casper table where two players take gems, buy cards and save cards for later"
                   unavailable={
                     <Placeholder>
                       <Text size="xs" tone="muted">
-                        The 3D preview needs WebGL. Create an account to play!
+                        Can't show the sneak peek on this device — but you can still play! Create an account to join in.
                       </Text>
                     </Placeholder>
                   }
@@ -159,16 +159,16 @@ export function GamePreview({ className }: { className?: string }) {
               <Placeholder>
                 <Stack gap={2} align="center">
                   <Text size="xs" tone="muted">
-                    3D preview skipped to save data.
+                    Sneak peek paused to save your data.
                   </Text>
                   <Button size="sm" variant="secondary" onClick={() => setForced(true)} data-testid="preview-load">
-                    Load 3D preview
+                    Show the sneak peek
                   </Button>
                 </Stack>
               </Placeholder>
             ) : (
               <Placeholder>
-                <Spinner size={16} label="Setting the table" />
+                <Spinner size={16} label="Setting the table…" />
               </Placeholder>
             )}
           </div>
@@ -185,7 +185,7 @@ export function GamePreview({ className }: { className?: string }) {
                     <Text size="xs" weight="bold" truncate>
                       {DEMO_NAMES[seat]}
                     </Text>
-                    <Inline gap={1} title="Prestige">
+                    <Inline gap={1} title="Points">
                       <Icon name="star" size={16} className="text-warning" />
                       <span className="font-pixel text-2xs">{p.prestige}</span>
                     </Inline>
@@ -196,9 +196,9 @@ export function GamePreview({ className }: { className?: string }) {
               </PlayerCard>
             ))}
           </Grid>
-          <Inline gap={2} role="group" aria-label="Gem bank">
+          <Inline gap={2} role="group" aria-label="Gems left in the pile">
             <Text size="2xs" tone="faint">
-              Bank
+              Gem pile
             </Text>
             <GemCounts tokens={frame.view.bank} size={16} />
           </Inline>
