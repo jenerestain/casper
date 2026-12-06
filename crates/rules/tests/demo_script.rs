@@ -5,7 +5,7 @@
 //! and commit the regenerated `frames.json` (the web unit tests then re-check the captions/script).
 
 use casper_rules::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 const DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
