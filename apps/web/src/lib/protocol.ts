@@ -219,7 +219,11 @@ export type ServerMessage =
   | Envelope<GameState> & { type: 'game.state' }
   | Envelope<{ message: ChatMessage }> & { type: 'chat.message' };
 
-/** Room-scoped broadcasts increment the room seq by exactly one. */
+/**
+ * Room-scoped broadcasts increment the room seq by exactly one. `room.kicked` / `room.left` /
+ * `room.closed` are connection-scoped (seq 0) and must NOT be listed here, or the gap detector
+ * would treat them as stale duplicates and drop them.
+ */
 export const ROOM_EVENT_TYPES = new Set(['presence', 'room.updated', 'game.state', 'chat.message']);
 
 export function emptyTokens(): Tokens {

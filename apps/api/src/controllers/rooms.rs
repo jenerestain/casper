@@ -80,8 +80,8 @@ pub async fn kick(
     AuthUser(p): AuthUser,
     Path((id, target)): Path<(Uuid, Uuid)>,
 ) -> AppResult<Json<Value>> {
-    s.rooms.kick(p.id, id, target).await?;
-    Ok(Json(json!({ "room": s.rooms.detail_for(id, p.id).await? })))
+    let room = s.rooms.kick(p.id, id, target).await?;
+    Ok(Json(json!({ "room": room })))
 }
 
 pub async fn start(

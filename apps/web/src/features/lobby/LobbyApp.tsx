@@ -91,6 +91,7 @@ function LobbyInner() {
   };
   const joinCode = (e: SyntheticEvent) => {
     e.preventDefault();
+    if (![6, 10].includes(code.trim().length)) return;
     void run('code', async () => openRoom((await api.joinByCode(code.trim().toUpperCase())).id));
   };
   const join = (id: string) => run(id, async () => openRoom((await api.joinRoom(id)).id));
@@ -152,8 +153,8 @@ function LobbyInner() {
                 <Panel title="Join with a code">
                   <form onSubmit={joinCode}>
                     <Stack gap={3}>
-                      <Field label="Room code">{({ id }) => <Input id={id} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={10} autoCapitalize="characters" autoComplete="off" placeholder="ABC123" className="font-pixel tracking-widest" data-testid="join-code" />}</Field>
-                      <Button type="submit" variant="secondary" size="lg" block disabled={code.trim().length < 6} loading={busy === 'code'} data-testid="join-by-code">Join</Button>
+                      <Field label="Room code" hint="6 characters for open tables, 10 for private ones.">{({ id }) => <Input id={id} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={10} autoCapitalize="characters" autoComplete="off" placeholder="ABC123" className="font-pixel tracking-widest" data-testid="join-code" />}</Field>
+                      <Button type="submit" variant="secondary" size="lg" block disabled={![6, 10].includes(code.trim().length)} loading={busy === 'code'} data-testid="join-by-code">Join</Button>
                     </Stack>
                   </form>
                 </Panel>

@@ -35,18 +35,19 @@ async fn handle(state: &AppState, ev: AppEvent) {
         AppEvent::RoomChanged { room_id } => match state.rooms.detail(room_id).await {
             Ok(Some(detail)) => {
                 hub.broadcast_room(room_id, "room.updated", json!({ "room": detail }));
-                if detail.room.status == "lobby" && !detail.room.is_private {
-                    if let Ok(Some(s)) = state.rooms.summary(room_id).await {
-                        hub.broadcast_lobby("lobby.room_upsert", json!({ "room": s }));
+                // Private rooms never produce any `lobby.*` message (not even a removal).
+                if !detail.room.is_private {
+                    if detail.room.status == "lobby" {
+                        if let Ok(Some(s)) = state.rooms.summary(room_id).await {
+                            hub.broadcast_lobby("lobby.room_upsert", json!({ "room": s }));
+                        }
+                    } else {
+                        hub.broadcast_lobby("lobby.room_removed", json!({ "room_id": room_id }));
                     }
-                } else {
-                    hub.broadcast_lobby("lobby.room_removed", json!({ "room_id": room_id }));
                 }
             }
-            Ok(None) => {
-                hub.drop_room(room_id);
-                hub.broadcast_lobby("lobby.room_removed", json!({ "room_id": room_id }));
-            }
+            // Deleted meanwhile: `RoomDeleted` (published by the deleter) tells the lobby.
+            Ok(None) => hub.drop_room(room_id),
             Err(e) => tracing::warn!(error = %e, "room dispatch failed"),
         },
         AppEvent::ProfileChanged { user_id } => match state.rooms.open_rooms_of(user_id).await {
@@ -56,6 +57,15 @@ async fn handle(state: &AppState, ev: AppEvent) {
                 .for_each(|room_id| state.bus.publish(AppEvent::RoomChanged { room_id })),
             Err(e) => tracing::warn!(error = %e, "profile dispatch failed"),
         },
+        AppEvent::RoomDeleted {
+            room_id,
+            was_private,
+        } => {
+            hub.drop_room(room_id);
+            if !was_private {
+                hub.broadcast_lobby("lobby.room_removed", json!({ "room_id": room_id }));
+            }
+        }
         AppEvent::MemberKicked { room_id, user_id } => {
             hub.kick_user(room_id, user_id);
         }

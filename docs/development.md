@@ -156,5 +156,28 @@ make e2e         # Playwright with two browser contexts, one an iPhone 13
 Rebuild the running web container before `make e2e`. Runtime secrets are passed
 via environment variables; [`.env.example`](../.env.example) lists placeholders.
 
+### Migration 0004 (private rooms, kicks): deploy and rollback
+
+`0004_private_rooms_kicks.sql` adds `rooms.is_private` and the `room_bans` table. It runs
+with `SET LOCAL lock_timeout = '5s'`, so if a long transaction holds `rooms` it fails fast
+(the API refuses to start; retry the deploy) instead of queueing behind it and blocking
+every room query.
+
+**Rolling back the API binary to a version before 0004 is not safe by itself.** The schema
+stays (columns/tables are additive), but the old binary knows nothing about them: it lists
+**private rooms** in the open-tables list, broadcasts them to the lobby, lets anyone with
+the room id join them, and ignores `room_bans`, so **kicked players can rejoin**. Before
+rolling back, close or delete the private lobby rooms:
+
+```sql
+DELETE FROM rooms WHERE is_private AND status = 'lobby';  -- cascades members and bans
+-- running private games: wait for them to finish, or accept that they become visible/joinable
+```
+
+Roll the schema back only after the old binary is running and no private rooms remain:
+`DROP TABLE room_bans; DROP INDEX rooms_public_status; ALTER TABLE rooms DROP COLUMN is_private;`
+(the `_sqlx_migrations` row for version 4 must be deleted too, or the next deploy of the new
+binary will skip re-creating them).
+
 More docs: [Architecture](architecture.md) · [REST and WebSocket protocol](protocol.md) ·
 [Game rules](rules.md).

@@ -39,8 +39,11 @@ function RoomInner() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const id = new URLSearchParams(location.search).get('id') ?? recallRoom();
-    if (!id) {
+    const params = new URLSearchParams(location.search);
+    // Invite links carry the room code (`/room?code=...`): private rooms are joined with the code only.
+    const inviteCode = params.get('code');
+    const id = params.get('id') ?? (inviteCode ? null : recallRoom());
+    if (!id && !inviteCode) {
       location.assign('/lobby');
       return;
     }
@@ -48,12 +51,18 @@ function RoomInner() {
       try {
         await conn.start({ kind: 'none' });
         let room;
-        try {
-          room = await api.getRoom(id);
-        } catch (e) {
-          // opened a room link while not a member: try to join it
-          if (e instanceof ApiError && e.code === 'not_a_member') room = await api.joinRoom(id);
-          else throw e;
+        if (!id && inviteCode) {
+          room = await api.joinByCode(inviteCode.trim().toUpperCase());
+          // keep the code out of the address bar / history from here on; reloads use the id
+          history.replaceState(null, '', `/room?id=${encodeURIComponent(room.id)}`);
+        } else {
+          try {
+            room = await api.getRoom(id!);
+          } catch (e) {
+            // opened a room link while not a member: try to join it (public rooms only)
+            if (e instanceof ApiError && e.code === 'not_a_member') room = await api.joinRoom(id!);
+            else throw e;
+          }
         }
         if (room.status === 'closed') throw new ApiError(404, 'room_not_found', 'This room was closed.');
         conn.watchRoom(room);

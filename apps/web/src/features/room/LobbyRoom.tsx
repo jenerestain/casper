@@ -1,31 +1,70 @@
-import { useState } from 'react';
-import { Badge, Button, Card, Heading, Icon, IconButton, Inline, Stack, Text } from '../../design-system';
+import { useEffect, useRef, useState } from 'react';
+import { Badge, Button, Card, Field, Heading, Icon, IconButton, Inline, Input, Modal, Stack, Text } from '../../design-system';
 import { avatarSrc } from '../../lib/avatar';
 import type { ClientState } from '../../lib/store';
 import { PlayerBadge } from '../game/parts';
 
+type CopyResult = 'shared' | 'copied' | 'cancelled' | 'failed';
+
+/** Phones: the native share sheet first; everywhere else the clipboard. Never reports success it did not get. */
+export async function shareOrCopy(text: string, share?: { title: string; url: string }): Promise<CopyResult> {
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (share && coarse && typeof navigator.share === 'function') {
+    try {
+      await navigator.share(share);
+      return 'shared';
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return 'cancelled';
+      // share failed for another reason: fall through to the clipboard
+    }
+  }
+  try {
+    if (!navigator.clipboard?.writeText) return 'failed';
+    await navigator.clipboard.writeText(text);
+    return 'copied';
+  } catch {
+    return 'failed';
+  }
+}
+
 export function LobbyRoom({ state, isHost, canStart, busy, onStart, onLeave, onKick }: { state: ClientState; isHost: boolean; canStart: boolean; busy: boolean; onStart: () => void; onLeave: () => void; onKick?: (userId: string) => void }) {
   const room = state.room!;
   const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(room.code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard unavailable on insecure origins; the code is visible anyway */
-    }
-  };
   const [linkCopied, setLinkCopied] = useState(false);
+  const [announce, setAnnounce] = useState('');
+  const [manualUrl, setManualUrl] = useState<string | null>(null);
+  const [kickTarget, setKickTarget] = useState<{ id: string; name: string } | null>(null);
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const later = (fn: () => void, ms: number) => {
+    timers.current.push(setTimeout(fn, ms));
+  };
+  const flash = (set: (v: boolean) => void, message: string) => {
+    set(true);
+    setAnnounce(message);
+    later(() => {
+      set(false);
+      setAnnounce('');
+    }, 1500);
+  };
+  const copy = async () => {
+    const r = await shareOrCopy(room.code);
+    if (r === 'copied') flash(setCopied, 'Room code copied');
+    else if (r === 'failed') setAnnounce('Could not copy. The room code is shown on screen.');
+  };
+  const inviteUrl = `${location.origin}/room?code=${encodeURIComponent(room.code)}`;
   const copyInvite = async () => {
-    const url = `${location.origin}/room?id=${encodeURIComponent(room.id)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      window.prompt('Copy this invite link', url);
+    const r = await shareOrCopy(inviteUrl, { title: `Join ${room.name} on Casper`, url: inviteUrl });
+    if (r === 'copied') {
+      setManualUrl(null);
+      flash(setLinkCopied, 'Invite link copied');
+    } else if (r === 'shared') {
+      setManualUrl(null);
+      setAnnounce('Invite link shared');
+    } else if (r === 'failed') {
+      setManualUrl(inviteUrl);
+      setAnnounce('Could not copy automatically. Select the invite link below and copy it.');
     }
-    setLinkCopied(true);
-    setTimeout(() => setLinkCopied(false), 1500);
   };
   return (
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-4 p-4" data-testid="room-lobby">
@@ -47,6 +86,12 @@ export function LobbyRoom({ state, isHost, canStart, busy, onStart, onLeave, onK
             <Button size="md" variant="secondary" onClick={copyInvite} data-testid="copy-invite">
               {linkCopied ? 'Invite link copied' : 'Copy invite link'}
             </Button>
+            {manualUrl ? (
+              <Field label="Invite link (select and copy)">
+                {({ id }) => <Input id={id} readOnly value={manualUrl} autoFocus onFocus={(e) => e.currentTarget.select()} data-testid="invite-url" />}
+              </Field>
+            ) : null}
+            <span role="status" aria-live="polite" className="sr-only" data-testid="copy-status">{announce}</span>
             {room.is_private ? <Text size="2xs" tone="faint" className="text-center">Private: only people with the link or code can join.</Text> : null}
           </Stack>
           <Stack gap={2}>
@@ -59,7 +104,7 @@ export function LobbyRoom({ state, isHost, canStart, busy, onStart, onLeave, onK
                 <li key={m.user_id} className="flex items-center justify-between gap-2 rounded-md bg-surface-2 p-2" data-testid="member-row">
                   <PlayerBadge name={m.display_name} avatar={avatarSrc(m.user_id, m.avatar_v)} presence={state.presence[m.user_id]} you={m.user_id === state.me?.id} host={m.user_id === room.host_id} />
                   {isHost && onKick && m.user_id !== state.me?.id ? (
-                    <IconButton icon="close" label={`Kick ${m.display_name}`} variant="danger" onClick={() => onKick(m.user_id)} data-testid="kick-member" />
+                    <IconButton icon="close" label={`Kick ${m.display_name}`} variant="danger" onClick={() => setKickTarget({ id: m.user_id, name: m.display_name })} data-testid="kick-member" />
                   ) : null}
                 </li>
               ))}
@@ -80,6 +125,30 @@ export function LobbyRoom({ state, isHost, canStart, busy, onStart, onLeave, onK
           </Stack>
         </Stack>
       </Card>
+      <Modal
+        open={kickTarget !== null}
+        onClose={() => setKickTarget(null)}
+        title={`Kick ${kickTarget?.name ?? ''}?`}
+        testId="kick-confirm"
+        footer={
+          <Inline gap={3} justify="end">
+            <Button variant="secondary" data-autofocus onClick={() => setKickTarget(null)} data-testid="kick-cancel">Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const t = kickTarget;
+                setKickTarget(null);
+                if (t) onKick?.(t.id);
+              }}
+              data-testid="kick-confirm-button"
+            >
+              Kick {kickTarget?.name}
+            </Button>
+          </Inline>
+        }
+      >
+        <Text>Kick <b className="text-text">{kickTarget?.name}</b>? They can't rejoin this table.</Text>
+      </Modal>
     </div>
   );
 }

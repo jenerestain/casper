@@ -185,6 +185,11 @@ impl Hub {
         (prev, !was_online)
     }
 
+    /// Detach `conn` from its room channel (e.g. a resume that failed after attaching).
+    pub fn detach_conn(&self, conn: ConnId) -> Option<WentOffline> {
+        self.lock().detach(conn)
+    }
+
     pub fn conn_room(&self, conn: ConnId) -> Option<Uuid> {
         self.lock().conns.get(&conn).and_then(|c| c.room)
     }

@@ -91,6 +91,7 @@ const TERMINAL_CODES = new Set([
   'game_over',
   'not_seated',
   'not_a_member',
+  'kicked_from_room',
   'forfeited',
   'validation_failed',
   'bad_payload',
@@ -321,8 +322,10 @@ export class CasperSocket {
     this.detach(false);
     if (!this.started) return;
     // 4003: the host removed us from the room. Reconnecting would only hit not_a_member.
+    // The close frame is the only signal we depend on: synthesize the kicked state ourselves.
     if (code === 4003) {
       this.clearRetry();
+      this.emitRoomEnded('room.kicked');
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -425,6 +428,17 @@ export class CasperSocket {
     this.emit(msg);
   }
 
+  /** Tell the store the room is over for us, without relying on a server frame having arrived. */
+  private emitRoomEnded(type: 'room.kicked' | 'room.left'): void {
+    if (this.target.kind !== 'room') return;
+    const room_id = this.target.roomId;
+    this.emit(
+      (type === 'room.kicked'
+        ? { v: 1, type, seq: 0, payload: { room_id, reason: 'kicked_by_host' } }
+        : { v: 1, type, seq: 0, payload: { room_id } }) as ServerMessage,
+    );
+  }
+
   private emit(msg: ServerMessage): void {
     for (const fn of [...this.messageListeners]) fn(msg);
   }
@@ -488,6 +502,9 @@ export class CasperSocket {
     }
     if (this.resumeSeqs.delete(p.reply_to)) {
       this.resumeInFlight = false;
+      // Resume refused for good: kicked while offline / not a member any more. Do not retry.
+      if (p.code === 'kicked_from_room') this.emitRoomEnded('room.kicked');
+      else if (p.code === 'not_a_member') this.emitRoomEnded('room.left');
       return;
     }
     const opId = this.seqToOp.get(p.reply_to);

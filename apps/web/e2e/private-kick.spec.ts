@@ -24,13 +24,22 @@ test('private room: unlisted for others, joined by invite link; host kicks a pla
   await expect(h.getByTestId('private-badge')).toBeVisible();
   const code = (await h.getByTestId('room-code').innerText()).trim();
   expect(code).toHaveLength(10);
-  const inviteUrl = h.url();
+  const roomUrl = h.url();
+  const inviteUrl = `${new URL(roomUrl).origin}/room?code=${code}`;
 
   // the second user (already in the lobby, live socket) never sees it, even after a refresh
   await expect(g.getByTestId('room-row').filter({ hasText: 'Secret table' })).toHaveCount(0);
   await g.reload();
   await expect(g.getByTestId('me-name')).toBeVisible();
   await expect(g.getByTestId('room-row').filter({ hasText: 'Secret table' })).toHaveCount(0);
+
+  // the room id alone is not an invitation
+  const byId = await o.evaluate(async (id) => {
+    const headers = { 'X-Api-Key': (window as unknown as { __CASPER__: { apiKey: string } }).__CASPER__.apiKey };
+    const r = await fetch(`/api/rooms/${id}/join`, { method: 'POST', credentials: 'include', headers });
+    return { status: r.status, code: (await r.json()).error?.code };
+  }, new URL(roomUrl).searchParams.get('id')!);
+  expect(byId).toEqual({ status: 404, code: 'room_not_found' });
 
   // joins via the invite link
   await g.goto(inviteUrl);
@@ -40,7 +49,7 @@ test('private room: unlisted for others, joined by invite link; host kicks a pla
 
   // a non-host cannot kick: no button, and the API refuses
   await expect(g.getByTestId('kick-member')).toHaveCount(0);
-  const roomId = new URL(inviteUrl).searchParams.get('id')!;
+  const roomId = new URL(roomUrl).searchParams.get('id')!;
   const res = await g.evaluate(async (id) => {
     const headers = { 'X-Api-Key': (window as unknown as { __CASPER__: { apiKey: string } }).__CASPER__.apiKey };
     const me = await (await fetch('/api/rooms/' + id, { credentials: 'include', headers })).json();
@@ -54,6 +63,17 @@ test('private room: unlisted for others, joined by invite link; host kicks a pla
   // host kicks the guest
   await expect(h.getByTestId('kick-member')).toHaveCount(1);
   await h.getByRole('button', { name: new RegExp(`Kick`) }).click();
+  // confirmation first: Cancel is focused, Esc and Cancel never kick
+  await expect(h.getByTestId('kick-confirm')).toContainText("They can't rejoin this table.");
+  await expect(h.getByTestId('kick-cancel')).toBeFocused();
+  await shot(h, 'kick-confirm');
+  await h.keyboard.press('Escape');
+  await expect(h.getByTestId('kick-confirm')).toHaveCount(0);
+  await h.getByTestId('kick-member').click();
+  await h.getByTestId('kick-cancel').click();
+  await expect(h.getByTestId('member-row')).toHaveCount(2);
+  await h.getByTestId('kick-member').click();
+  await h.getByTestId('kick-confirm-button').click();
   await expect(g.getByTestId('kicked-notice')).toBeVisible();
   await expect(g.getByRole('heading', { name: 'Removed from the table' })).toBeVisible();
   await shot(g, 'kick');

@@ -1287,7 +1287,13 @@ async fn host_kicks_a_player_who_is_closed_banned_and_seat_freed() {
     let mut b2 = h.ws("bob").await;
     b2.send("room.resume", json!({"room_id": room})).await;
     let err = b2.expect("error").await;
-    assert_eq!(err["payload"]["code"], "not_a_member");
+    assert_eq!(err["payload"]["code"], "kicked_from_room");
+    // a stranger kicking a non-member target gets the distinct target code
+    let (st, e) = kick(&h, room, "alice", &bob_id).await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (404, Some("target_not_member"))
+    );
     // another player can take the seat; bob is free to join other rooms
     let (st, _) = h
         .rest("carol", post(), &format!("/rooms/{room}/join"), None)
@@ -1339,4 +1345,185 @@ async fn kicking_is_refused_once_the_game_runs_and_host_leave_passes_the_role() 
     let d = h2.state.rooms.detail(room).await.unwrap().unwrap();
     assert_eq!(d.members.len(), 1);
     assert_eq!(d.room.host_id, d.members[0].user_id);
+}
+
+/// Reads the socket until it ends or `stop` matches; returns every message seen.
+async fn drain_until(c: &mut Client, stop: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let mut seen = vec![];
+    while let Ok(Some(Ok(Message::Text(t)))) =
+        tokio::time::timeout(Duration::from_secs(8), c.s.next()).await
+    {
+        let v: Value = serde_json::from_str(t.as_str()).unwrap();
+        let done = stop(&v);
+        seen.push(v);
+        if done {
+            break;
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn lobby_hears_nothing_about_private_rooms_and_uuid_alone_cannot_join_one() {
+    let h = Harness::new().await;
+    let mut lobby = h.ws("carol").await;
+    lobby.send("lobby.subscribe", json!({})).await;
+    lobby.expect("lobby.snapshot").await;
+
+    let (st, r) = h
+        .rest(
+            "alice",
+            post(),
+            "/rooms",
+            Some(json!({"name":"Hush","max_players":3,"private":true})),
+        )
+        .await;
+    assert_eq!(st, 201, "{r}");
+    let id = r["room"]["id"].as_str().unwrap().to_string();
+    let code = r["room"]["code"].as_str().unwrap().to_string();
+    let join = |who: &'static str| {
+        let (h, code) = (&h, code.clone());
+        async move {
+            h.rest(who, post(), "/rooms/join", Some(json!({"code": code})))
+                .await
+        }
+    };
+    // the UUID alone is not an invitation
+    let (st, e) = h
+        .rest("dave", post(), &format!("/rooms/{id}/join"), None)
+        .await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (404, Some("room_not_found"))
+    );
+    assert_eq!(join("bob").await.0, 200);
+    assert_eq!(join("dave").await.0, 200);
+    // members re-joining by id is still idempotent
+    let (st, _) = h
+        .rest("bob", post(), &format!("/rooms/{id}/join"), None)
+        .await;
+    assert_eq!(st, 200);
+    // kick, leave, then a started private room, then deletion
+    let bob = h
+        .state
+        .rooms
+        .detail(id.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap()
+        .members
+        .iter()
+        .find(|m| m.username == "bob")
+        .unwrap()
+        .user_id
+        .to_string();
+    assert_eq!(kick(&h, id.parse().unwrap(), "alice", &bob).await.0, 200);
+    let (st, e) = h
+        .rest("bob", post(), &format!("/rooms/{id}/join"), None)
+        .await;
+    assert_eq!(
+        (st, e["error"]["code"].as_str()),
+        (404, Some("room_not_found"))
+    );
+    let (st, _) = h
+        .rest("dave", post(), &format!("/rooms/{id}/leave"), None)
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(join("bob").await.0, 403); // still banned
+    assert_eq!(join("dave").await.0, 200);
+    assert_eq!(
+        h.rest("alice", post(), &format!("/rooms/{id}/start"), None)
+            .await
+            .0,
+        200
+    );
+    // second private room: everybody leaves -> deleted
+    let (_, r2) = h
+        .rest(
+            "erin",
+            post(),
+            "/rooms",
+            Some(json!({"name":"Gone","max_players":2,"private":true})),
+        )
+        .await;
+    let id2 = r2["room"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        h.rest("erin", post(), &format!("/rooms/{id2}/leave"), None)
+            .await
+            .0,
+        200
+    );
+    // a public room closes the sequence: it is the first (and only) lobby message
+    let (_, p) = h
+        .rest(
+            "frank",
+            post(),
+            "/rooms",
+            Some(json!({"name":"Open","max_players":2})),
+        )
+        .await;
+    let pid = p["room"]["id"].as_str().unwrap().to_string();
+    let seen = drain_until(&mut lobby, |m| m["payload"]["room"]["id"] == pid).await;
+    assert_eq!(seen.len(), 1, "unexpected lobby traffic: {seen:?}");
+    assert_eq!(seen[0]["type"], "lobby.room_upsert");
+    let all = serde_json::to_string(&seen).unwrap();
+    assert!(!all.contains(&id) && !all.contains(&id2) && !all.contains("Hush"));
+    // and a public room deleted afterwards is still announced as removed
+    assert_eq!(
+        h.rest("frank", post(), &format!("/rooms/{pid}/leave"), None)
+            .await
+            .0,
+        200
+    );
+    let m = lobby.expect("lobby.room_removed").await;
+    assert_eq!(m["payload"]["room_id"], pid);
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres: run `make test`"]
+async fn resume_racing_a_kick_never_leaves_the_kicked_socket_attached() {
+    let h = Harness::new().await;
+    for i in 0..12 {
+        let (host, guest): (&str, &str) = (&format!("host{i}"), &format!("guest{i}"));
+        let (_, r) = h
+            .rest(
+                host,
+                post(),
+                "/rooms",
+                Some(json!({"name":"R","max_players":2})),
+            )
+            .await;
+        let id: Uuid = r["room"]["id"].as_str().unwrap().parse().unwrap();
+        let code = r["room"]["code"].as_str().unwrap().to_string();
+        let (_, j) = h
+            .rest(guest, post(), "/rooms/join", Some(json!({"code": code})))
+            .await;
+        let guest_id = j["room"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["username"] == guest)
+            .unwrap()["user_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut g = h.ws(guest).await;
+        g.send("room.resume", json!({"room_id": id})).await;
+        let (k, ()) = tokio::join!(kick(&h, id, host, &guest_id), async {
+            let _ = drain_until(&mut g, |m| {
+                m["type"] == "error" || m["type"] == "room.kicked"
+            })
+            .await;
+        });
+        assert_eq!(k.0, 200);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(
+            !h.state
+                .hub
+                .online_users(id)
+                .contains(&guest_id.parse().unwrap()),
+            "iteration {i}: kicked user still attached"
+        );
+    }
 }

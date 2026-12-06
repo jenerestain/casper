@@ -74,6 +74,48 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('CasperSocket kicked / removed', () => {
+  const resumeError = (code: string, ws: FakeWS) => ws.recv('error', { code, message: '', reply_to: ws.sent[0]!.seq });
+  async function resumeRefused(code: string) {
+    const { s } = make();
+    const seen: string[] = [];
+    s.onMessage((m) => seen.push(m.type));
+    s.setTarget({ kind: 'room', roomId: 'r1' });
+    s.start();
+    const ws = last();
+    ws.open();
+    ws.recv('welcome', welcome);
+    resumeError(code, ws);
+    return seen;
+  }
+  it('close code 4003 synthesizes room.kicked without any frame, and never reconnects', async () => {
+    const { s } = make();
+    const seen: string[] = [];
+    const ws = await connectRoom(s);
+    s.onMessage((m) => seen.push(m.type));
+    ws.drop(4003);
+    expect(seen).toEqual(['room.kicked']);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWS.instances).toHaveLength(1);
+  });
+  it('resume refused with kicked_from_room ends as kicked', async () => {
+    expect(await resumeRefused('kicked_from_room')).toContain('room.kicked');
+  });
+  it('resume refused with not_a_member ends as left', async () => {
+    const seen = await resumeRefused('not_a_member');
+    expect(seen).toContain('room.left');
+    expect(seen).not.toContain('room.kicked');
+  });
+  it('kicked_from_room is a terminal op error', async () => {
+    const { s } = make();
+    const ws = await connectRoom(s);
+    const p = s.sendChat('hello');
+    const sent = ws.sent[ws.sent.length - 1]!;
+    ws.recv('error', { code: 'kicked_from_room', message: 'x', reply_to: sent.seq });
+    await expect(p).rejects.toBeInstanceOf(ActionRejected);
+  });
+});
+
 describe('CasperSocket', () => {
   it('resumes the room after welcome and becomes connected on snapshot', async () => {
     const { s } = make();

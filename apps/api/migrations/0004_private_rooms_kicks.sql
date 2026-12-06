@@ -1,3 +1,6 @@
+-- Fail fast instead of queueing behind long transactions (ALTER TABLE takes ACCESS EXCLUSIVE on rooms).
+SET LOCAL lock_timeout = '5s';
+
 -- Private rooms never appear in the open-tables list; joining needs the (unguessable) room link/code.
 ALTER TABLE rooms ADD COLUMN is_private boolean NOT NULL DEFAULT false;
 CREATE INDEX rooms_public_status ON rooms (status) WHERE NOT is_private;
