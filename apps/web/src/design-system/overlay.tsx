@@ -63,7 +63,7 @@ function Portal({ children }: { children: ReactNode }) {
 }
 
 /** Centered dialog. */
-export function Modal({ open, onClose, title, children, footer, hideTitle, testId, dismissible = true }: OverlayProps) {
+export function Modal({ open, onClose, title, children, footer, hideTitle, testId, dismissible = true, size = 'md' }: OverlayProps & { /** `lg` for long reading content (e.g. How to play) */ size?: 'md' | 'lg' }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useOverlay(open, dismissible ? onClose : undefined, ref);
@@ -79,7 +79,7 @@ export function Modal({ open, onClose, title, children, footer, hideTitle, testI
           aria-labelledby={titleId}
           tabIndex={-1}
           data-testid={testId}
-          className="anim-pop px-frame relative flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-lg bg-surface sm:rounded-lg"
+          className={cx('anim-pop px-frame relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-lg bg-surface sm:rounded-lg', size === 'lg' ? 'max-w-2xl' : 'max-w-md')}
         >
           <Inline justify="between" px={4} py={3} className="border-b-2 border-line">
             <Heading level={3} id={titleId} tone="primary" className={hideTitle ? 'sr-only' : undefined}>

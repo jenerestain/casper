@@ -3,15 +3,19 @@ import { Button, Container, Heading, Inline, Stack, Text, GemIcon, Card } from '
 import { Logo } from './Logo';
 import { whoami } from '../lib/kratos';
 import { withErrorBoundary } from './errors/ErrorBoundary';
+import { GamePreview } from './preview/GamePreview';
+import { HowToPlayButton } from './help/HowToPlay';
 
 function LandingUnguarded() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     void whoami().then((w) => setUser(w ? (w.identity?.traits?.username ?? 'player') : null));
   }, []);
+  const guest = user === null;
   return (
     <main>
-      <Container size="md" className="flex min-h-dvh flex-col justify-center py-8">
+      <Container size={guest ? 'lg' : 'md'} className="flex min-h-dvh flex-col justify-center py-8">
+        <div className={guest ? 'grid items-center gap-8 sm:landscape:grid-cols-2 lg:grid-cols-2 lg:gap-12 sm:landscape:gap-6' : undefined}>
         <Stack gap={8} align="center" className="text-center">
           <Logo size="lg" />
           <Inline gap={3} justify="center" wrap>
@@ -58,9 +62,12 @@ function LandingUnguarded() {
                   </a>
                 </>
               )}
+              <HowToPlayButton block />
             </Stack>
           </Card>
         </Stack>
+        {guest ? <GamePreview className="w-full max-w-xl justify-self-center" /> : null}
+        </div>
       </Container>
     </main>
   );

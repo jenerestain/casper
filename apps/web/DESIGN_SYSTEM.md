@@ -40,9 +40,9 @@ Pixel-art ("8-bit") UI built from **tokens → primitives → feature components
 | Layout | `Box`, `Stack`, `Inline`, `Grid`, `Container`, `Divider`, `Spacer`, `VisuallyHidden` |
 | Typography | `Text` (size/tone/weight/pixel/truncate), `Heading` (level 1–4, pixel font) |
 | Controls | `Button` (primary/accent/secondary/ghost/danger; md/lg/sm; `loading`, `icon`, `block`), `IconButton` (+ badge), `ToggleTile` (pressable tile with selected state + count badge; `StaticTile` for the inert variant), `Input`, `Select`, `Checkbox` (labelled, whole row is a 44 px target, optional hint), `Field` (label + hint/error wiring), `Slider` (native range, pixel thumb, 44 px hit area), `Tabs` (roving tabindex) |
-| Surfaces | `Card`, `Panel` (title bar + actions), `EmptyState`, `PlayerCard` (player strip panel) |
+| Surfaces | `Card`, `Panel` (title bar + actions), `EmptyState`, `PlayerCard` (player strip panel), `HelpSection` (labelled reading block), `ExampleBox` (framed mini illustration + caption) |
 | Feedback | `Badge`, `Avatar` (+ presence dot), `Spinner`, `Progress`, `ConnectionBanner`, `ToastProvider`/`useToast` |
-| Overlays | `Modal` (centered / bottom on phones, focus trap, Esc, scroll lock, `dismissible={false}` for mandatory steps), `Sheet` (bottom or right drawer) |
+| Overlays | `Modal` (centered / bottom on phones, `size="lg"` for long reading content, focus trap, Esc, scroll lock, `dismissible={false}` for mandatory steps), `Sheet` (bottom or right drawer) |
 | Icons | `Icon` (21 hand-drawn 8×8 pixel icons), `GemIcon` (6 token colours from tokens) |
 
 Game-specific compositions (still built from primitives): `src/features/game/parts.tsx` (`GemCounts`, `BonusCounts`, `CostPips`, `MiniCard`,
@@ -57,6 +57,15 @@ One presentation for every failure: `ErrorState` (`design-system/error.tsx`) = p
 - **Where it shows**: static pages `/404` and `/error/<code>` (Astro `ErrorLayout`, `features/errors/ErrorScreen.tsx`), Kratos `/auth/error`, `ErrorBoundary` around every island (`withErrorBoundary`), and in-app fatal states (room not found / not a member / lobby boot failure) via `<ErrorView compact />`. Transient connection trouble stays in `ConnectionBanner`.
 - **Edge pages** (served by the public nginx even when web/api/kratos are down): `infra/nginx/errors/*.html`, generated from the catalog and ghost art by `node infra/nginx/errors/build.mjs` (re-run after editing the catalog; a vitest fails when they are stale). `error.css` there mirrors the colour tokens (a test compares them with `global.css`). See `docs/errors.md` for the nginx behaviour.
 - The showcase is in `/design-system` → "Error states".
+Help and marketing compositions: `src/features/help/HowToPlay.tsx` (`HowToPlayButton` — a button or, with `variant="icon"`, a header icon button — plus `HowToPlayDialog` / `HowToPlayContent`;
+text mirrors `docs/rules.md`, examples are built from `MiniCard`, `CostPips`, `NobleChip`, `GemIcon`) and `src/features/preview/GamePreview.tsx` (the logged-out landing preview).
+
+### Landing preview
+
+`GamePreview` drives the *real* `BoardCanvas`/`BoardScene` with a scripted two-player game (`src/game/demo.ts`: take 3, take 2, buy, reserve from the deck, buy with gold, reserve face-up),
+looping every ~3 s. It is entirely local: no API, WebSocket or auth calls; three.js is lazy-loaded so the CTAs are interactive first. It pauses while off-screen / in a background tab,
+has Pause/Play and *Next move* buttons, and with `prefers-reduced-motion` it starts paused and never animates (stepping is manual). It is shown only to logged-out visitors, and degrades
+to a short text when WebGL is unavailable. The demo script is unit-tested (token conservation, take rules, full board). Both components appear on `/design-system` (Game components).
 
 ## Adding a component
 

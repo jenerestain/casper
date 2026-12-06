@@ -7,6 +7,7 @@ import type { Connection } from '../../lib/connection';
 import type { ClientState } from '../../lib/store';
 import { describeEvent } from '../../game/hints';
 import { ChatPanel } from '../chat/ChatPanel';
+import { HowToPlayButton } from '../help/HowToPlay';
 import { memberAvatar } from '../../lib/avatar';
 import { ActionDock } from './ActionDock';
 import { BoardCanvas } from './BoardCanvas';
@@ -123,6 +124,7 @@ export function GameScreen({ conn, state, onLeave, onResign, roomName }: GameScr
           </Text>
           <TurnIndicator over={over} myTurn={ctl.myTurn} name={turnName} phase={ctl.phase} finalRound={view.final_round} />
         </Stack>
+        <HowToPlayButton variant="icon" />
         {!wide ? <IconButton icon="chat" label="Chat" badge={state.unread > 0 ? Math.min(state.unread, 9) : undefined} onClick={() => setChatOpen(true)} data-testid="chat-toggle" /> : null}
       </Inline>
 
@@ -212,7 +214,7 @@ export function GameScreen({ conn, state, onLeave, onResign, roomName }: GameScr
             </label>
           </Stack>
           <Text size="xs" tone="faint">
-            Leaving this page does not forfeit — you can come back and resume. After a minute offline the table plays for you; after 10 minutes you forfeit.
+            Leaving this page does not forfeit — you can come back and resume. After about 3 minutes offline the table skips your turns; after about 15 minutes you forfeit.
           </Text>
         </Stack>
       </Modal>

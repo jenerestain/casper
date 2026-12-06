@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GameState } from '../../lib/protocol';
 import { BoardScene, type PickTarget } from '../../three/BoardScene';
 import { Button, Stack, Text } from '../../design-system';
@@ -13,9 +13,13 @@ export interface BoardCanvasProps {
   events: GameState['events'];
   /** card / deck the keyboard focus is on (from the accessible market list) */
   focus?: PickTarget | null;
+  /** accessible name of the canvas */
+  label?: string;
+  /** shown instead of the retry card when WebGL is unavailable (the landing preview degrades silently) */
+  unavailable?: ReactNode;
 }
 
-export function BoardCanvas({ game, affordable, selection, onPick, animate, events, focus = null }: BoardCanvasProps) {
+export function BoardCanvas({ game, affordable, selection, onPick, animate, events, focus = null, label = 'Game table', unavailable }: BoardCanvasProps) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<BoardScene | null>(null);
@@ -69,6 +73,7 @@ export function BoardCanvas({ game, affordable, selection, onPick, animate, even
     scene.current?.setInput({ view: game.view, version: game.version, mySeat: game.you_seat, selection: sceneSel, affordable, takeable: new Set(), focus, events, animate });
   }, [game.view, game.version, game.you_seat, sceneSel, affordable, events, animate, focus]);
 
+  if (failed && unavailable !== undefined) return <>{unavailable}</>;
   if (failed)
     return (
       <Stack align="center" justify="center" gap={3} p={6} className="h-full text-center">
@@ -81,7 +86,7 @@ export function BoardCanvas({ game, affordable, selection, onPick, animate, even
 
   return (
     <div ref={wrap} className="relative h-full w-full overflow-hidden" data-testid="board-wrap" data-focus={focus ? (focus.kind === 'card' ? `card-${focus.id}` : focus.kind === 'deck' ? `deck-${focus.tier}` : focus.kind) : undefined}>
-      <canvas ref={canvas} data-testid="board-canvas" aria-label="Game table" className="pixelated block h-full w-full touch-manipulation" />
+      <canvas ref={canvas} data-testid="board-canvas" aria-label={label} className="pixelated block h-full w-full touch-manipulation" />
     </div>
   );
 }
